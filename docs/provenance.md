@@ -3,8 +3,9 @@
 Parts of CancerPulse are ported from **NewsAttention**
 (<https://github.com/obadaKraishan/newsattention>), Apache License 2.0, by the same author.
 
-**Source commit:** `87073c9` (`87073c9dfd6d8ea96a69307e0d0a8bf1c7cac13c`, 2026-12-04), the tip of
-NewsAttention's `main` when the port was made. NewsAttention itself was not changed.
+**Source commit:** `87073c9dc401f2724a555a5ebe5472cb7e4de99c` (dated 2026-12-01), the tip of
+NewsAttention's `main` in the local clone when the port was made on 2026-12-04. NewsAttention
+itself was not changed.
 
 | CancerPulse file | From NewsAttention | Changes |
 |---|---|---|
