@@ -1,0 +1,87 @@
+kind,en_title,note
+cancer,Cancer,general topic
+cancer,Neoplasm,general topic
+cancer,Metastasis,general topic
+cancer,Childhood cancer,general topic
+cancer,Carcinoma,general topic
+screening,Cancer screening,
+screening,Mammography,
+screening,Breast cancer screening,
+screening,Breast self-examination,
+screening,Pap test,
+screening,Cervical screening,
+screening,HPV test,
+screening,Colonoscopy,
+screening,Sigmoidoscopy,
+screening,Colorectal cancer screening,
+screening,Fecal occult blood,
+screening,Fecal immunochemical test,
+screening,Stool DNA test,
+screening,Prostate-specific antigen,
+screening,Prostate cancer screening,
+screening,Digital rectal examination,
+screening,Lung cancer screening,
+screening,Skin cancer screening,
+screening,Genetic testing,
+screening,BRCA mutation,
+screening,Liquid biopsy,
+screening,Tumor marker,
+screening,Biopsy,
+screening,CA-125,
+screening,Multi-cancer early detection,
+treatment,Chemotherapy,
+treatment,Radiation therapy,
+treatment,Cancer immunotherapy,
+treatment,Targeted therapy,
+treatment,Hormonal therapy (oncology),
+treatment,Surgical oncology,
+treatment,Mastectomy,
+treatment,Lumpectomy,
+treatment,Prostatectomy,
+treatment,Hematopoietic stem cell transplantation,
+treatment,CAR T cell,
+treatment,Checkpoint inhibitor,
+treatment,Monoclonal antibody therapy,
+treatment,Antibody-drug conjugate,
+treatment,Proton therapy,
+treatment,Brachytherapy,
+treatment,Radiosurgery,
+treatment,Photodynamic therapy,
+treatment,Cancer vaccine,
+treatment,Oncolytic virus,
+treatment,Palliative care,
+treatment,Adjuvant therapy,
+treatment,Neoadjuvant therapy,
+treatment,Alternative cancer treatments,
+drug,Pembrolizumab,option: named drug
+drug,Nivolumab,option: named drug
+drug,Ipilimumab,option: named drug
+drug,Atezolizumab,option: named drug
+drug,Durvalumab,option: named drug
+drug,Trastuzumab,option: named drug
+drug,Bevacizumab,option: named drug
+drug,Rituximab,option: named drug
+drug,Cetuximab,option: named drug
+drug,Imatinib,option: named drug
+drug,Osimertinib,option: named drug
+drug,Olaparib,option: named drug
+drug,Palbociclib,option: named drug
+drug,Tamoxifen,option: named drug
+drug,Letrozole,option: named drug
+drug,Anastrozole,option: named drug
+drug,Enzalutamide,option: named drug
+drug,Abiraterone acetate,option: named drug
+drug,Lenalidomide,option: named drug
+drug,Cisplatin,option: named drug
+drug,Carboplatin,option: named drug
+drug,Doxorubicin,option: named drug
+drug,Paclitaxel,option: named drug
+drug,Docetaxel,option: named drug
+drug,Cyclophosphamide,option: named drug
+drug,Fluorouracil,option: named drug
+drug,Methotrexate,option: named drug
+drug,Capecitabine,option: named drug
+drug,Trastuzumab deruxtecan,option: named drug
+drug,Sacituzumab govitecan,option: named drug
+drug,Tisagenlecleucel,option: named drug
+drug,Sotorasib,option: named drug

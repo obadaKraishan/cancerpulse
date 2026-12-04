@@ -1,0 +1,7 @@
+qid,label_en,reason,provenance,model
+Q48360,hippocampus,"a part of the brain, not a cancer (the item carries an ICD-10-CM C71 code)",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
+Q4223446,Hurthle cell,"a cell type, not a cancer",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
+Q7860879,type IV hypersensitivity,"an immune reaction, not a cancer",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
+Q1129111,Philadelphia chromosome,"a genetic abnormality, not a cancer",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
+Q2643555,Gardasil,"a vaccine (prevention), not a cancer",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
+Q2575335,Cervarix,"a vaccine (prevention), not a cancer",llm_generated_unreviewed,claude-opus-5-5 (Anthropic; proprietary)
