@@ -17,6 +17,7 @@ Steps, each its own command and each resumable (a raw file that exists is not fe
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import statistics
@@ -67,6 +68,25 @@ def plan(topics_csv: Path | str, titles_csv: Path | str) -> list[dict[str, Any]]
 def safe_name(title: str) -> str:
     """A file name for a title (the title's characters kept where they are safe)."""
     return re.sub(r"[^\w.-]+", "_", title, flags=re.UNICODE)[:150]
+
+
+def saved_title(path: Path) -> str | None:
+    return json.loads(path.read_text(encoding="utf-8")).get("title") if path.exists() else None
+
+
+def redirect_views_path(folder: Path, title: str) -> Path:
+    """The file for one redirect's views.
+
+    The plain name is the title made safe; when that name already holds another title (the
+    drive's file system may ignore case: "Bronchogenic Carcinoma" and "Bronchogenic carcinoma"
+    are one name there), a short hash of the exact title is added.
+    """
+    plain = folder / f"{safe_name(title)}.json"
+    holder = saved_title(plain)
+    if holder is None or holder == title:
+        return plain
+    digest = hashlib.sha1(title.encode("utf-8")).hexdigest()[:8]
+    return folder / f"{safe_name(title)}_{digest}.json"
 
 
 def write_raw(path: Path, record: dict[str, Any]) -> None:
@@ -150,7 +170,7 @@ def fetch_redirect_views(
         if row["project"] != "en.wikipedia" or row["en_title"] not in sample:
             continue
         for title in redirects.get(row["title"], []):
-            path = raw / "pilot" / "redirect_views" / row["qid"] / f"{safe_name(title)}.json"
+            path = redirect_views_path(raw / "pilot" / "redirect_views" / row["qid"], title)
             if path.exists():
                 continue
             if n >= cap:
@@ -208,16 +228,25 @@ def check_moves(
     when: str,
     cap: int,
 ) -> int:
-    """The move log of each late series' redirects (at most ``cap`` calls in all)."""
+    """The move log of each late series' redirects (at most ``cap`` calls in all).
+
+    A series too large for what is left of the cap is skipped, and the summary says how many
+    late series were checked.
+    """
     redirects = load_redirects(raw)
+
+    def titles_of(row: dict[str, Any]) -> list[str]:
+        return redirects.get(row["project"], {}).get(row["title"], [])
+
     n = 0
-    for row in late:
+    # Fewest redirects first, so the cap covers as many series as it can.
+    for row in sorted(late, key=lambda r: (len(titles_of(r)), r["project"], r["qid"])):
         path = raw / "pilot" / "moves" / row["project"] / f"{row['qid']}.json"
         if path.exists():
             continue
-        titles = redirects.get(row["project"], {}).get(row["title"], [])
+        titles = titles_of(row)
         if n + len(titles) > cap:
-            break
+            continue
         found = {t: wikipedia.moves_from(client, row["project"], t) for t in titles}
         n += len(titles)
         write_raw(path, {"project": row["project"], "title": row["title"], "retrieved": when,

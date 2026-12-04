@@ -138,3 +138,14 @@ def test_dp_summary_counts_missing_cells(small, tmp_path):
 
 def test_safe_name():
     assert pilot.safe_name("Cancer/immunotherapy: a b") == "Cancer_immunotherapy_a_b"
+
+
+def test_redirect_views_path_never_mixes_two_titles(tmp_path):
+    folder = tmp_path / "Q1"
+    first = pilot.redirect_views_path(folder, "Bronchogenic Carcinoma")
+    assert first.name == "Bronchogenic_Carcinoma.json"
+    pilot.write_raw(first, {"title": "Bronchogenic Carcinoma"})
+    assert pilot.redirect_views_path(folder, "Bronchogenic Carcinoma") == first
+    # a file system that ignores case sees the same name for the other title
+    other = pilot.redirect_views_path(folder, "Bronchogenic_Carcinoma")
+    assert other != first and other.name.startswith("Bronchogenic_Carcinoma_")
