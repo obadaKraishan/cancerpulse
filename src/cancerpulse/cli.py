@@ -24,6 +24,7 @@ from cancerpulse import (
     events,
     pilot,
     release,
+    renames,
     review,
     shift,
     tables,
@@ -591,6 +592,31 @@ def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def cmd_renames(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Rename checks for late series (at most ``--cap`` Action API calls) and the old titles'
+    views; reads the late series from ``backfill check``."""
+    root = Path(args.root)
+    raw, build = raw_dir(root), build_dir(root)
+    end = date.fromisoformat(args.end)
+    series = {(r["qid"], r["project"]): r for r in review.read_series(args.series)}
+    late = []
+    for x in json.loads((build / "backfill" / "late.json").read_text(encoding="utf-8")):
+        s = series.get((x["qid"], x["project"]))
+        if s is not None:
+            late.append({**x, "title": s["title"]})
+    core = {p for (_, p), s in series.items() if s.get("core") == "1"}
+    if in_quiet_window():
+        say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
+        return 5
+    client = make_client(args, session)
+    checked = renames.check(client, raw, late, core, args.cap, date.fromisoformat(args.day),
+                            say=say)  # fmt: skip
+    joins = renames.fetch_old_views(client, raw, checked["results"], backfill.START, end, say)
+    renames.write_renames(build, checked, joins)
+    say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -706,6 +732,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--through", required=True, help="the last full day to fetch")
     p.add_argument("--dry-run", action="store_true", help="say what it would fetch; no requests")
     p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("renames", help="rename checks for late series, within a call cap")
+    p.add_argument("--series", default="data/topics/v1/series.csv")
+    p.add_argument("--end", required=True, help="the backfill's last day")
+    p.add_argument("--cap", type=int, default=500, help="Action API calls at most")
+    p.add_argument(
+        "--day",
+        default=datetime.now(timezone.utc).date().isoformat(),
+        help="the day of the check (names the raw folder)",
+    )
+    p.set_defaults(func=cmd_renames)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")
