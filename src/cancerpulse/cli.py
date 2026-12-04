@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, backfill, events, pilot, review, topics, wikidata
+from cancerpulse import __version__, backfill, events, pilot, review, shift, topics, wikidata
 from cancerpulse.client import (
     DEFAULT_CAPS,
     DEFAULT_GROUP_CAPS,
@@ -269,6 +269,48 @@ def cmd_backfill(args: argparse.Namespace, say: Say, session: Any = None) -> int
     return 0
 
 
+def cmd_shift(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """The step around a day in the totals (user and automated) and in the topic series."""
+    root = Path(args.root)
+    raw = raw_dir(root)
+    start, end = backfill.START, date.fromisoformat(args.end)
+    day = date.fromisoformat(args.day)
+    core = review.core_projects(args.languages)
+
+    def load(project: str, agent: str) -> dict[date, int] | None:
+        path = backfill.totals_path(raw, start, end, project, agent)
+        return backfill.series_values(backfill.read_gz(path)) if path.exists() else None
+
+    user = {p: v for p in core if (v := load(p, "user")) is not None}
+    automated = {p: v for p in core if (v := load(p, "automated")) is not None}
+    result = shift.measure(user, automated, day)
+    if args.series and Path(args.series).exists():
+        sums: dict[str, dict[date, int]] = {}
+        for s in read_series_list(args.series, None):
+            if s.project not in core:
+                continue
+            path = backfill.views_path(raw, start, end, s.project, s.qid)
+            if path.exists():
+                values = backfill.series_values(backfill.read_gz(path))
+                sums[s.project] = shift.summed([sums.get(s.project, {}), values])
+        result["topic_series_sum"] = shift.measure(sums, {}, day)
+        result["topic_series_sum"].pop("sum_of_wikipedias_with_both_agents")
+        allsum = shift.summed(sums.values())
+        result["topic_series_sum"]["all_core"] = {
+            "step": shift._round(shift.step(allsum, day)),
+            "step_year_before": shift._round(shift.step(allsum, shift.year_before(day))),
+        }
+    out = build_dir(root) / f"shift_{day.isoformat()}.json"
+    out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    both = result["sum_of_wikipedias_with_both_agents"]
+    say(
+        f"{day}: user {both['user']}, automated {both['automated']}, "
+        f"automated share {both['automated_share']}; median user step net of season "
+        f"{result['user_step_net_of_season_median']} -> {out}"
+    )
+    return 0
+
+
 def cmd_pilot(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Run one step of the pilot; every step can be run again and fetches only what is new."""
     root = Path(args.root)
@@ -365,6 +407,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--end", required=True, help="the last full day")
     p.add_argument("--agent", default="user", choices=["user", "automated", "spider"])
     p.set_defaults(func=cmd_backfill)
+
+    p = sub.add_parser("shift", help="the step in views around a day (no requests)")
+    p.add_argument("--day", default="2026-06-20")
+    p.add_argument("--end", required=True, help="the backfill's last day")
+    p.add_argument("--languages", default="data/topics/languages.csv")
+    p.add_argument("--series", default=None, help="also sum these series per Wikipedia")
+    p.set_defaults(func=cmd_shift)
 
     p = sub.add_parser("pilot", help="one step of the pilot")
     p.add_argument(
