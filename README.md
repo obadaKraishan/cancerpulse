@@ -5,13 +5,14 @@ open articles about cancers, screening tests and treatments. It says nothing abo
 health and holds no medical information. For questions about your own health, talk to a doctor
 or nurse.
 
-CancerPulse will be a daily index of public attention to cancers, screening tests and treatments
-on Wikipedia, by language, and by country where Wikimedia's privacy-protected country data
-allow. A calendar will sit beside it: awareness months, changes to screening recommendations,
-FDA approvals and, possibly, public figures' announced diagnoses, so that rises in attention can
-be read against what happened.
+CancerPulse is a daily index of public attention to cancers, screening tests, treatments and
+cancer-preventing vaccines on Wikipedia, from July 2015, in every language edition that has an
+article, with a thin table by country where Wikimedia's privacy-protected country data allow. A
+calendar sits beside it: US awareness months, USPSTF screening recommendations and FDA approvals,
+so that rises in attention can be read against what happened. It collects no people.
 
-**Work in progress: nothing is released yet.**
+**Work in progress: nothing is released yet.** The first version's files are built and checked
+locally; a release waits for the maintainer's approval.
 
 ## Who it is for
 - Researchers in health communication and public health who study attention to cancer.
@@ -30,6 +31,7 @@ be read against what happened.
 - [The topic set](docs/topics.md)
 - [Schema](docs/schema.md) and [method](docs/method.md)
 - [The calendar](docs/calendar.md)
+- [The weekly update](docs/automation.md)
 - [Prior art](docs/prior-art.md) and [provenance of the code](docs/provenance.md)
 
 The counts are derived from Wikipedia through the Wikimedia Foundation's public data (page
@@ -49,4 +51,4 @@ uv run pytest
 
 ## License
 The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-The data licenses will be set at the first release (CC0 is proposed in the schema draft).
+The data will be released under CC0 1.0, as its sources are.
