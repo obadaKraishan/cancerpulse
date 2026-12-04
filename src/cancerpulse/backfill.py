@@ -23,6 +23,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -65,6 +66,53 @@ def aggregate_url(project: str, start: date, end: date, agent: str = AGENT) -> s
         f"{pageviews.API}/aggregate/{project}/{ACCESS}/{agent}/daily/"
         f"{start:%Y%m%d}00/{end:%Y%m%d}00"
     )
+
+
+WINDOW_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$")
+
+
+def window_folders(raw: Path, folder: str = "views") -> list[tuple[date, date]]:
+    """The fetch windows on disk under ``raw/<folder>/``, sorted by start."""
+    base = raw / folder
+    out = []
+    for p in base.iterdir() if base.exists() else []:
+        m = WINDOW_RE.match(p.name)
+        if m and p.is_dir():
+            out.append((date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))))
+    return sorted(out)
+
+
+class Gap(ValueError):
+    """A series' windows leave days out."""
+
+
+def merged_values(
+    raw: Path, windows: list[tuple[date, date]], path_of: Callable[[date, date], Path]
+) -> tuple[dict[date, int], int | None, date | None]:
+    """Views from every window that holds an answer, the best status (200 over 404) and the
+    last day covered. A later window overrides an earlier one on days both hold. Raises
+    :class:`Gap` when the windows found leave days out between START and the last day."""
+    values: dict[date, int] = {}
+    status: int | None = None
+    covered: list[tuple[date, date]] = []
+    for start, end in windows:
+        path = path_of(start, end)
+        if not path.exists():
+            continue
+        record = read_record(path)
+        status = 200 if 200 in (status, record.get("status")) else record.get("status")
+        for d in [d for d in values if start <= d <= end]:
+            del values[d]
+        values.update(series_values(record))
+        covered.append((start, end))
+    if not covered:
+        return {}, None, None
+    reach = START - timedelta(days=1)
+    for start, end in sorted(covered):
+        if start > reach + timedelta(days=1):
+            raise Gap(f"no answer from {reach + timedelta(days=1)} to {start - timedelta(days=1)}")
+        reach = max(reach, end)
+    return values, status, reach
 
 
 def write_gz(path: Path, record: dict[str, Any]) -> int:

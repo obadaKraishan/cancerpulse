@@ -28,6 +28,7 @@ from cancerpulse import (
     shift,
     tables,
     topics,
+    update,
     validate,
     wikidata,
 )
@@ -570,6 +571,26 @@ def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 1 if problems else 0
 
 
+def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Fetch the days after the last one stored (``--dry-run``: say what it would fetch)."""
+    root = Path(args.root)
+    raw = raw_dir(root)
+    series = read_series_list(args.series, None)
+    through = date.fromisoformat(args.through)
+    if args.dry_run:
+        say(json.dumps(update.plan(raw, series, through)))
+        say("dry run: no request sent")
+        return 0
+    if in_quiet_window():
+        say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
+        return 5
+    client = make_client(args, session)
+    out = update.run(client, raw, build_dir(root), series, through, say=say)
+    say(json.dumps(out))
+    say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -679,6 +700,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--end", default=None, help="the last day of the span (build)")
     p.add_argument("--raw", action="store_true", help="also check the raw files' names")
     p.set_defaults(func=cmd_release)
+
+    p = sub.add_parser("update", help="fetch the days after the last one stored")
+    p.add_argument("--series", default="data/topics/v1/series.csv")
+    p.add_argument("--through", required=True, help="the last full day to fetch")
+    p.add_argument("--dry-run", action="store_true", help="say what it would fetch; no requests")
+    p.set_defaults(func=cmd_update)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")

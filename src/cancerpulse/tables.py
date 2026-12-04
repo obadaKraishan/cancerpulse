@@ -94,13 +94,14 @@ def _date_array(first: date, n: int) -> pa.Array:
 def build_language(
     raw: Path,
     series: list[dict[str, str]],
-    start: date,
+    windows: list[tuple[date, date]],
     end: date,
     out: Path,
     renames: Renames,
     say: Say = print,
 ) -> list[dict[str, Any]]:
-    """Write ``views_language_daily`` and return the ``series`` rows."""
+    """Write ``views_language_daily`` (every day to ``end``, from the fetch ``windows``) and
+    return the ``series`` rows."""
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".part")
     schema = ARROW["views_language_daily"]
@@ -118,14 +119,17 @@ def build_language(
 
         for i, s in enumerate(series, start=1):
             key = (s["qid"], s["project"])
-            path = backfill.views_path(raw, start, end, s["project"], s["qid"])
-            if not path.exists():
-                raise FileNotFoundError(f"no raw answer for {key}: run the backfill first")
-            record = backfill.read_gz(path)
+            own, answered, reach = backfill.merged_values(
+                raw, windows,
+                lambda a, b, s=s: backfill.views_path(raw, a, b, s["project"], s["qid"]),
+            )  # fmt: skip
+            if answered is None or reach is None or reach < end:
+                raise FileNotFoundError(f"no raw answer up to {end} for {key}: run the backfill")
             joins = renames.joins.get(key, [])
-            values = joined_values(backfill.series_values(record), joins)
+            values = joined_values(own, joins)
+            values = {d: v for d, v in values.items() if d <= end}
             first, views = daily_rows(values, end)
-            status = 200 if record.get("status") == 200 or views else 404
+            status = 200 if answered == 200 or views else 404
             if views:
                 n = len(views)
                 batch["date"].append(_date_array(first, n))
@@ -152,13 +156,17 @@ def build_language(
     return rows_out
 
 
-def build_totals(raw: Path, projects: list[str], start: date, end: date) -> pa.Table:
+def build_totals(
+    raw: Path, projects: list[str], windows: list[tuple[date, date]], end: date
+) -> pa.Table:
     dates, names, views = [], [], []
     for project in projects:
-        path = backfill.totals_path(raw, start, end, project)
-        if not path.exists():
-            raise FileNotFoundError(f"no totals for {project}: run the backfill's totals first")
-        for d, v in sorted(backfill.series_values(backfill.read_gz(path)).items()):
+        values, _, reach = backfill.merged_values(
+            raw, windows, lambda a, b, p=project: backfill.totals_path(raw, a, b, p)
+        )
+        if reach is None or reach < end:
+            raise FileNotFoundError(f"no totals up to {end} for {project}: run the totals first")
+        for d, v in sorted((d, v) for d, v in values.items() if d <= end):
             dates.append(d)
             names.append(project)
             views.append(v)
@@ -223,15 +231,18 @@ def build_all(
     out = build / "tables"
     series = read_series(topic_dir / "series.csv")
     renames = read_renames(build / "renames" / "renames.json", raw)
+    windows = backfill.window_folders(raw, "views")
     rows = build_language(
-        raw, series, start, end, out / "views_language_daily.parquet", renames, say
+        raw, series, windows, end, out / "views_language_daily.parquet", renames, say
     )
     counts = {"views_language_daily": pq.ParquetFile(out / "views_language_daily.parquet")
               .metadata.num_rows}  # fmt: skip
     tables = {
         "topics": topics_table(topic_dir / "topics.csv"),
         "series": pa.Table.from_pylist(rows, schema=ARROW["series"]),
-        "totals_daily": build_totals(raw, sorted({s["project"] for s in series}), start, end),
+        "totals_daily": build_totals(
+            raw, sorted({s["project"] for s in series}), backfill.window_folders(raw, "totals"), end
+        ),
         "views_country_daily": build_country(
             build / "country" / "days", {(s["qid"], s["project"]) for s in series}
         ),
