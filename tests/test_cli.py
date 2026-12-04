@@ -79,3 +79,25 @@ def test_default_since(monkeypatch):
     assert cli.default_since() == "2026-12-04T00:00:00Z"
     monkeypatch.delenv(cli.ENV_SINCE)
     assert cli.default_since().endswith("T00:00:00Z")
+
+
+def test_get_list_fetches_each_once_and_skips_saved_names(tmp_path):
+    lst = tmp_path / "list.tsv"
+    lst.write_text(
+        "# terms\nok.html\thttps://example.org/a\n\ngone.html\thttps://example.org/b\n"
+        "blocked.html\thttps://blocked.org/c\n",
+        encoding="utf-8",
+    )
+
+    def handler(m, u, p, h):
+        if "blocked" in u:
+            return FakeResponse(403, content=b"")
+        return FakeResponse(200 if u.endswith("/a") else 404, content=b"x")
+
+    code, said, session = run(["get-list", str(lst)], tmp_path, handler)
+    assert code == 1
+    assert (tmp_path / "data/interim/pages/ok.html").exists()
+    assert any("stopped" in s for s in said)
+    assert len(session.calls) == 3
+    code, _, session = run(["get-list", str(lst)], tmp_path, handler)
+    assert len(session.calls) == 1  # only the blocked one is tried again in a new run
