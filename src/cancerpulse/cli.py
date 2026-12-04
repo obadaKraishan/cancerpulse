@@ -8,14 +8,15 @@ budget starts from the calls already in the usage log since ``--since`` (by defa
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, topics, wikidata
+from cancerpulse import __version__, pilot, topics, wikidata
 from cancerpulse.client import (
     Budget,
     CallCapReached,
@@ -108,6 +109,46 @@ def cmd_topics(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def raw_dir(root: Path) -> Path:
+    """``data/raw``, which must lead to a folder (the external drive must be mounted)."""
+    raw = root / "data" / "raw"
+    if not raw.resolve().is_dir():
+        raise SystemExit(f"{raw} does not lead to a folder: is the external drive mounted?")
+    return raw
+
+
+def cmd_pilot(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Run one step of the pilot; every step can be run again and fetches only what is new."""
+    root = Path(args.root)
+    raw = raw_dir(root)
+    rows = pilot.plan(args.topics, args.titles)
+    end = date.fromisoformat(args.end)
+    days = [date.fromisoformat(d) for d in args.days.split(",")]
+    when = now_utc()
+    if args.step == "summary":
+        out = root / "data" / "interim" / "pilot" / "summary.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        data = pilot.summary(rows, raw, end, days)
+        out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        say(f"summary -> {out}")
+        return 0
+    client = make_client(args, session)
+    if args.step == "views":
+        n = pilot.fetch_views(client, rows, end, raw, when)
+    elif args.step == "redirects":
+        n = pilot.fetch_redirects(client, rows, raw, when)
+    elif args.step == "redirect-views":
+        sample = tuple(s.strip() for s in args.sample.split(","))
+        n = pilot.fetch_redirect_views(client, rows, raw, end, when, sample, args.cap)
+    elif args.step == "moves":
+        n = pilot.check_moves(client, pilot.late_starts(rows, raw, end), raw, when, args.cap)
+    else:
+        n = len([p for p in pilot.fetch_dp(client, days, raw) if p])
+    say(f"{args.step}: {n} fetched")
+    say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -142,6 +183,22 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("topics", help="build the topic set")
     p.add_argument("--seed", default="data/topics/seed.csv")
     p.set_defaults(func=cmd_topics)
+
+    p = sub.add_parser("pilot", help="one step of the pilot")
+    p.add_argument(
+        "step", choices=["views", "redirects", "redirect-views", "moves", "dp", "summary"]
+    )
+    p.add_argument("--topics", default="data/topics/topics.csv")
+    p.add_argument("--titles", default="data/interim/topics/titles.csv")
+    p.add_argument("--end", default="2026-12-03", help="the last day to fetch")
+    p.add_argument("--days", default="2026-02-04,2026-10-15,2026-12-03", help="country files")
+    p.add_argument(
+        "--sample",
+        default="Breast cancer,Lung cancer,Colorectal cancer,Chemotherapy,Mammography",
+        help="English articles whose redirects are fetched",
+    )
+    p.add_argument("--cap", type=int, default=60, help="calls at most for redirect views or moves")
+    p.set_defaults(func=cmd_pilot)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")
