@@ -1,0 +1,244 @@
+"""Build the released tables from a frozen topic set and the raw answers.
+
+Inputs: ``data/topics/v<N>/`` (topics and series), the backfill's raw answers on the drive,
+the renames found (``renames.json``, optional), the country extract and the calendar. Outputs:
+one Parquet file per table in ``data/build/tables/`` (``views_language_daily`` is written in
+batches, so memory stays small). Nothing here sends a request.
+
+The language series: views of the article's title from its first day with views to the span's
+last day; the API leaves out days without views, which are zeros. A renamed article's old
+titles (found in the move log) add their views: before the move, the old title's views are the
+article's; after it, the old title is a redirect whose readers reach the article
+(NewsAttention's method). The day of the move counts both titles.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from cancerpulse import backfill, country
+from cancerpulse.events import read_events
+from cancerpulse.review import read_series
+from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD
+from cancerpulse.topics import read_topics
+
+LATE_AFTER = backfill.START + timedelta(days=backfill.LATE_START_DAYS)
+BATCH_SERIES = 200
+EPOCH = date(1970, 1, 1)
+
+Say = Callable[[str], None]
+
+
+@dataclass
+class Rename:
+    old_title: str
+    moved: date
+    path: Path  # the old title's raw answer
+
+
+@dataclass
+class Renames:
+    checked: set[tuple[str, str]] = field(default_factory=set)
+    joins: dict[tuple[str, str], list[Rename]] = field(default_factory=dict)
+
+
+def read_renames(path: Path | None, raw: Path) -> Renames:
+    """``renames.json``: ``{"checked": [[qid, project], ...], "joins": [{"qid", "project",
+    "old_title", "moved", "path"}, ...]}`` (paths relative to ``raw``)."""
+    if path is None or not path.exists():
+        return Renames()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    out = Renames(checked={(q, p) for q, p in data.get("checked", [])})
+    for j in data.get("joins", []):
+        out.joins.setdefault((j["qid"], j["project"]), []).append(
+            Rename(j["old_title"], date.fromisoformat(j["moved"]), raw / j["path"])
+        )
+    return out
+
+
+def joined_values(values: dict[date, int], renames: list[Rename]) -> dict[date, int]:
+    """Add each old title's views to the series (all of them: before the move they were the
+    article's, after it they reach the article through the redirect)."""
+    out = dict(values)
+    for r in renames:
+        if not r.path.exists():
+            continue
+        for d, v in backfill.series_values(backfill.read_record(r.path)).items():
+            out[d] = out.get(d, 0) + v
+    return out
+
+
+def daily_rows(values: dict[date, int], end: date) -> tuple[date | None, list[int]]:
+    """The first day with views and the views of every day from it to ``end``."""
+    first = backfill.first_with_views(values)
+    if first is None:
+        return None, []
+    n = (end - first).days + 1
+    return first, [values.get(first + timedelta(days=i), 0) for i in range(n)]
+
+
+def _date_array(first: date, n: int) -> pa.Array:
+    start = (first - EPOCH).days
+    return pa.array(range(start, start + n), pa.int32()).cast(pa.date32())
+
+
+def build_language(
+    raw: Path,
+    series: list[dict[str, str]],
+    start: date,
+    end: date,
+    out: Path,
+    renames: Renames,
+    say: Say = print,
+) -> list[dict[str, Any]]:
+    """Write ``views_language_daily`` and return the ``series`` rows."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".part")
+    schema = ARROW["views_language_daily"]
+    rows_out: list[dict[str, Any]] = []
+    batch: dict[str, list[pa.Array]] = {"date": [], "qid": [], "project": [], "views": []}
+    with pq.ParquetWriter(tmp, schema, compression="zstd") as writer:
+
+        def flush() -> None:
+            if not batch["date"]:
+                return
+            table = pa.table({k: pa.concat_arrays(v) for k, v in batch.items()}, schema=schema)
+            writer.write_table(table)
+            for v in batch.values():
+                v.clear()
+
+        for i, s in enumerate(series, start=1):
+            key = (s["qid"], s["project"])
+            path = backfill.views_path(raw, start, end, s["project"], s["qid"])
+            if not path.exists():
+                raise FileNotFoundError(f"no raw answer for {key}: run the backfill first")
+            record = backfill.read_gz(path)
+            joins = renames.joins.get(key, [])
+            values = joined_values(backfill.series_values(record), joins)
+            first, views = daily_rows(values, end)
+            status = 200 if record.get("status") == 200 or views else 404
+            if views:
+                n = len(views)
+                batch["date"].append(_date_array(first, n))
+                batch["qid"].append(pa.array([s["qid"]] * n, pa.string()))
+                batch["project"].append(pa.array([s["project"]] * n, pa.string()))
+                batch["views"].append(pa.array(views, pa.int64()))
+            rows_out.append(
+                {
+                    "qid": s["qid"], "project": s["project"], "title": s["title"],
+                    "core": s.get("core") == "1", "status": status, "first_day": first,
+                    "last_day": end if views else None, "rows": len(views),
+                    "total_views": sum(views),
+                    "late_start": bool(first and first > LATE_AFTER),
+                    "rename_checked": key in renames.checked or bool(joins),
+                    "renamed": bool(joins),
+                    "old_titles": "|".join(sorted({r.old_title for r in joins})),
+                }
+            )  # fmt: skip
+            if i % BATCH_SERIES == 0:
+                flush()
+                say(f"language: {i:,} of {len(series):,} series")
+        flush()
+    tmp.replace(out)
+    return rows_out
+
+
+def build_totals(raw: Path, projects: list[str], start: date, end: date) -> pa.Table:
+    dates, names, views = [], [], []
+    for project in projects:
+        path = backfill.totals_path(raw, start, end, project)
+        if not path.exists():
+            raise FileNotFoundError(f"no totals for {project}: run the backfill's totals first")
+        for d, v in sorted(backfill.series_values(backfill.read_gz(path)).items()):
+            dates.append(d)
+            names.append(project)
+            views.append(v)
+    return pa.table({"date": dates, "project": names, "views": views}, schema=ARROW["totals_daily"])
+
+
+def build_country(extract_dir: Path, pairs: set[tuple[str, str]]) -> pa.Table:
+    t = country.load(extract_dir, pairs)
+    t = t.sort_by([("date", "ascending"), ("item_id", "ascending"), ("project", "ascending"),
+                   ("country", "ascending")])  # fmt: skip
+    return pa.table(
+        {
+            "date": t["date"], "qid": t["item_id"], "project": t["project"],
+            "country": t["country"], "views_dp": t["views_dp"],
+            "release_threshold": pa.array([COUNTRY_THRESHOLD] * t.num_rows, pa.int64()),
+        },
+        schema=ARROW["views_country_daily"],
+    )  # fmt: skip
+
+
+def topics_table(path: Path) -> pa.Table:
+    with path.open(newline="", encoding="utf-8") as fh:
+        raw_rows = list(csv.DictReader(fh))
+    by_qid = {t.qid: t for t in read_topics(path)}
+    rows = []
+    for r in raw_rows:
+        t = by_qid[r["qid"]]
+        row = t.model_dump()
+        for key in ("icd10", "icd10cm", "icd11"):
+            row[key] = "|".join(row[key])
+        row["few_wikipedias"] = t.wikipedias < 5
+        rows.append(row)
+    return pa.Table.from_pylist(rows, schema=ARROW["topics"])
+
+
+def calendar_table(path: Path) -> pa.Table:
+    rows = []
+    for e in read_events(path):
+        row = e.model_dump()
+        row["topics"] = "|".join(e.topics)
+        rows.append(row)
+    return pa.Table.from_pylist(rows, schema=ARROW["calendar"])
+
+
+def write(table: pa.Table, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    pq.write_table(table, tmp, compression="zstd")
+    tmp.replace(path)
+
+
+def build_all(
+    topic_dir: Path,
+    raw: Path,
+    build: Path,
+    calendar_csv: Path,
+    end: date,
+    start: date = backfill.START,
+    say: Say = print,
+) -> dict[str, int]:
+    """Every table into ``build/tables``; returns the rows of each."""
+    out = build / "tables"
+    series = read_series(topic_dir / "series.csv")
+    renames = read_renames(build / "renames" / "renames.json", raw)
+    rows = build_language(
+        raw, series, start, end, out / "views_language_daily.parquet", renames, say
+    )
+    counts = {"views_language_daily": pq.ParquetFile(out / "views_language_daily.parquet")
+              .metadata.num_rows}  # fmt: skip
+    tables = {
+        "topics": topics_table(topic_dir / "topics.csv"),
+        "series": pa.Table.from_pylist(rows, schema=ARROW["series"]),
+        "totals_daily": build_totals(raw, sorted({s["project"] for s in series}), start, end),
+        "views_country_daily": build_country(
+            build / "country" / "days", {(s["qid"], s["project"]) for s in series}
+        ),
+        "calendar": calendar_table(calendar_csv),
+    }
+    for name, table in tables.items():
+        write(table, out / f"{name}.parquet")
+        counts[name] = table.num_rows
+    (out / "counts.json").write_text(json.dumps(counts, indent=1) + "\n", encoding="utf-8")
+    return counts

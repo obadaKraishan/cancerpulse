@@ -25,7 +25,9 @@ from cancerpulse import (
     pilot,
     review,
     shift,
+    tables,
     topics,
+    validate,
     wikidata,
 )
 from cancerpulse.client import (
@@ -439,6 +441,31 @@ def cmd_calendar(args: argparse.Namespace, say: Say, session: Any = None) -> int
     return 0
 
 
+def cmd_tables(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Build the release tables from the frozen topic set and the raw answers (no requests)."""
+    root = Path(args.root)
+    counts = tables.build_all(
+        root / args.topic_dir, raw_dir(root), build_dir(root),
+        root / "data" / "calendar" / "events.csv", date.fromisoformat(args.end), say=say,
+    )  # fmt: skip
+    say(json.dumps(counts))
+    return 0
+
+
+def cmd_validate(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Check the built tables; exit 1 when a problem is found."""
+    root = Path(args.root)
+    result = validate.check(build_dir(root) / "tables", date.fromisoformat(args.end))
+    (build_dir(root) / "tables" / "validate.json").write_text(
+        json.dumps(result, indent=1) + "\n", encoding="utf-8"
+    )
+    say(json.dumps(result["rows"]))
+    for p in result["problems"]:
+        say(f"problem: {p}")
+    say("validate: " + ("all checks passed" if not result["problems"] else "PROBLEMS"))
+    return 1 if result["problems"] else 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -530,6 +557,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--retrieved", default="2026-12-04", help="the day the pages were read")
     p.add_argument("--end", required=True, help="the last day of the span")
     p.set_defaults(func=cmd_calendar)
+
+    p = sub.add_parser("tables", help="build the release tables (no requests)")
+    p.add_argument("--topic-dir", default="data/topics/v1")
+    p.add_argument("--end", required=True, help="the last day of the span")
+    p.set_defaults(func=cmd_tables)
+
+    p = sub.add_parser("validate", help="check the built tables")
+    p.add_argument("--end", required=True, help="the last day of the span")
+    p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")

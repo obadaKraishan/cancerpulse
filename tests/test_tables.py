@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from pydantic import ValidationError
+
+from cancerpulse import backfill, country, schema, tables, validate
+from cancerpulse.events import write_events
+from cancerpulse.models import CalendarEvent
+
+START, END = date(2015, 7, 1), date(2015, 7, 10)
+
+
+def items(days_views):
+    return [{"project": "x", "article": "a", "granularity": "daily", "access": "all-access",
+             "agent": "user", "timestamp": f"201507{d:02d}00", "views": v}
+            for d, v in days_views]  # fmt: skip
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """Two topics, three series (one 404), totals, a country extract and a calendar."""
+    monkeypatch.setattr(backfill, "START", START)
+    monkeypatch.setattr(tables, "LATE_AFTER", date(2015, 7, 3))
+    monkeypatch.setattr(country, "FIRST_DAY", START)
+    raw, build, topic_dir = tmp_path / "raw", tmp_path / "build", tmp_path / "v1"
+    topic_dir.mkdir()
+    (topic_dir / "topics.csv").write_text(
+        "qid,kind,label_en,en_title,icd10,icd10cm,icd11,wikipedias,few_wikipedias,selected_by,"
+        "provenance,model\n"
+        "Q1,cancer,breast cancer,Breast cancer,C50,,,2,1,icd10_c,human_written,\n"
+        "Q2,screening,mammography,Mammography,,,,1,1,seed_list,llm_drafted_human_validated,m\n"
+    )
+    (topic_dir / "series.csv").write_text(
+        "qid,project,title,core\nQ1,en.wikipedia,Breast cancer,1\nQ1,de.wikipedia,Brustkrebs,1\n"
+        "Q2,en.wikipedia,Mammography,1\n"
+    )
+    put = lambda p, q, body, status=200: backfill.write_gz(  # noqa: E731
+        backfill.views_path(raw, START, END, p, q),
+        {"title": q, "status": status, "body": body},
+    )
+    put("en.wikipedia", "Q1", {"items": items([(1, 10), (2, 0), (5, 7)])})
+    put("de.wikipedia", "Q1", {"items": items([(4, 3)])})
+    put("en.wikipedia", "Q2", None, 404)
+    for p in ("en.wikipedia", "de.wikipedia"):
+        backfill.write_gz(backfill.totals_path(raw, START, END, p),
+                          {"status": 200, "body": {"items": items([(d, 100) for d in range(1, 11)])}})  # fmt: skip
+    tsv = tmp_path / "dp"
+    tsv.mkdir()
+    (tsv / "2015-07-05.tsv").write_text(
+        "United States\tUS\ten.wikipedia\t1\tBreast_cancer\tQ1\t120\n"
+        "Germany\tDE\tfr.wikipedia\t2\tX\tQ1\t300\n"
+    )
+    country.extract([tsv], {"Q1"}, START, END, build / "country" / "days", say=lambda m: None)
+    cal = tmp_path / "events.csv"
+    write_events(cal, [CalendarEvent(
+        event_id="awareness-month-2015-07-01-x", kind="awareness_month", name="X Month",
+        start=date(2015, 7, 1), end=date(2015, 7, 31), country="US", body="b",
+        source_url="https://example.gov/x", retrieved=date(2026, 12, 4), topics=("Q1",),
+        provenance="human_written")])  # fmt: skip
+    renames = build / "renames" / "renames.json"
+    renames.parent.mkdir(parents=True)
+    old = backfill.views_path(raw, START, END, "de.wikipedia", "Q1").with_name("old.json.gz")
+    backfill.write_gz(old, {"status": 200, "body": {"items": items([(2, 5)])}})
+    renames.write_text(json.dumps({
+        "checked": [["Q1", "de.wikipedia"]],
+        "joins": [{"qid": "Q1", "project": "de.wikipedia", "old_title": "Mammakarzinom",
+                   "moved": "2015-07-04", "path": str(old.relative_to(raw))}],
+    }))  # fmt: skip
+    return raw, build, topic_dir, cal
+
+
+def test_build_and_validate(world):
+    raw, build, topic_dir, cal = world
+    counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    assert counts == {"views_language_daily": 10 + 9, "topics": 2, "series": 3,
+                      "totals_daily": 20, "views_country_daily": 1, "calendar": 1}  # fmt: skip
+    series = {(r["qid"], r["project"]): r for r in
+              pq.read_table(build / "tables" / "series.parquet").to_pylist()}  # fmt: skip
+    en = series[("Q1", "en.wikipedia")]
+    assert (en["first_day"], en["rows"], en["total_views"], en["late_start"]) == (
+        date(2015, 7, 1),
+        10,
+        17,
+        False,
+    )
+    de = series[("Q1", "de.wikipedia")]
+    assert (de["first_day"], de["renamed"], de["old_titles"], de["total_views"]) == (
+        date(2015, 7, 2),
+        True,
+        "Mammakarzinom",
+        8,
+    )
+    assert series[("Q2", "en.wikipedia")]["status"] == 404
+    lang = pq.read_table(build / "tables" / "views_language_daily.parquet")
+    en_rows = [r for r in lang.to_pylist() if r["project"] == "en.wikipedia"]
+    assert [r["views"] for r in en_rows] == [10, 0, 0, 0, 7, 0, 0, 0, 0, 0]
+    cty = pq.read_table(build / "tables" / "views_country_daily.parquet").to_pylist()
+    assert cty == [{"date": date(2015, 7, 5), "qid": "Q1", "project": "en.wikipedia",
+                    "country": "US", "views_dp": 120, "release_threshold": 90}]  # fmt: skip
+    result = validate.check(build / "tables", END)
+    assert result["problems"] == []
+
+
+def test_validate_finds_problems(world):
+    raw, build, topic_dir, cal = world
+    tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    path = build / "tables" / "views_country_daily.parquet"
+    t = pq.read_table(path)
+    bad = pa.table({**{c: t[c] for c in t.column_names},
+                    "views_dp": pa.array([50], pa.int64())}, schema=t.schema)  # fmt: skip
+    pq.write_table(bad, path)
+    lang = build / "tables" / "views_language_daily.parquet"
+    lt = pq.read_table(lang)
+    pq.write_table(pa.concat_tables([lt, lt.slice(0, 1)]), lang)
+    pq.write_table(pa.table({"person": ["x"]}), build / "tables" / "people.parquet")
+    problems = validate.check(build / "tables", END)["problems"]
+    text = " ".join(problems)
+    assert "below the release threshold" in text
+    assert "duplicate keys" in text
+    assert "people: not a release table" in text
+    assert "rows/days/views do not match" in text
+
+
+def test_validate_reports_missing_tables(tmp_path):
+    result = validate.check(tmp_path, END)
+    assert "topics: missing" in result["problems"]
+
+
+def test_row_models_refuse_bad_rows():
+    with pytest.raises(ValidationError):
+        schema.CountryDay(date=END, qid="Q1", project="en.wikipedia", country="US",
+                          views_dp=89, release_threshold=90)  # fmt: skip
+    with pytest.raises(ValidationError):
+        schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
+                         first_day=START, last_day=END, rows=3, total_views=1,
+                         late_start=False, rename_checked=False, renamed=False)  # fmt: skip
+    with pytest.raises(ValidationError):
+        schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=404,
+                         first_day=START, last_day=END, rows=10, total_views=1,
+                         late_start=False, rename_checked=False, renamed=False)  # fmt: skip
+    with pytest.raises(ValidationError):
+        schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
+                         first_day=START, last_day=END, rows=10, total_views=1,
+                         late_start=False, rename_checked=False, renamed=True)  # fmt: skip
+    with pytest.raises(ValidationError):
+        schema.LanguageDay(date=END, qid="Q1", project="en.wikipedia", views=-1, extra=1)
+    with pytest.raises(ValidationError):
+        schema.TopicRow(qid="Q1", kind="cancer", wikipedias=9, few_wikipedias=True,
+                        selected_by="icd10_c", provenance="human_written")  # fmt: skip
+    ok = schema.to_model("calendar", {"event_id": "a", "kind": "approval", "name": "abc",
+                                      "start": END, "end": None, "country": "US", "body": "b",
+                                      "source_url": "https://x", "source_date": None,
+                                      "retrieved": END, "topics": "Q1|Q2", "read_from": "",
+                                      "provenance": "human_written", "model": ""})  # fmt: skip
+    assert ok.topics == ("Q1", "Q2") and ok.read_from is None
