@@ -51,7 +51,7 @@ def test_get_stops_on_a_block(tmp_path):
 
 def test_get_stops_at_the_cap(tmp_path):
     log = UsageLog(tmp_path / "data/usage_log.csv")
-    for _ in range(5):
+    for _ in range(8):
         log.append("GET", "https://query.wikidata.org/sparql", 200, 1, "2099-01-01T00:00:00Z")
     argv = ["--since", "2099-01-01T00:00:00Z", "get", "https://query.wikidata.org/sparql"]
     code, said, session = run(
@@ -101,3 +101,17 @@ def test_get_list_fetches_each_once_and_skips_saved_names(tmp_path):
     assert len(session.calls) == 3
     code, _, session = run(["get-list", str(lst)], tmp_path, handler)
     assert len(session.calls) == 1  # only the blocked one is tried again in a new run
+
+
+def test_wdqs_probe_reports_the_rows(tmp_path):
+    body = {
+        "results": {
+            "bindings": [
+                {"item": {"type": "uri", "value": "http://www.wikidata.org/entity/Q128581"}}
+            ]
+        }
+    }
+    code, said, session = run(["wdqs-probe"], tmp_path, lambda m, u, p, h: FakeResponse(200, body))
+    assert code == 0
+    assert "1 rows (Q128581)" in said[-1]
+    assert session.calls[0][1] == "https://query.wikidata.org/sparql"

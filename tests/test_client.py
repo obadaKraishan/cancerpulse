@@ -194,7 +194,7 @@ def test_default_budget_has_a_session_cap_over_every_family(make_client):
     assert len(session.calls) == 2
     assert Budget().group_caps["session"][1] == 1500
     assert Budget().max_bytes == 500_000_000
-    assert Budget().caps == {"wdqs": 5}
+    assert Budget().caps == {"wdqs": 8}
 
 
 def test_reaching_the_byte_cap_stops_the_next_call(make_client):
@@ -329,3 +329,11 @@ def test_network_errors_are_logged_and_retried(make_client):
     )
     with pytest.raises(SourceBlocked, match="network"):
         client.get(REST)
+
+
+def test_a_call_can_refuse_any_retry(make_client):
+    client, session = make_client(lambda m, u, p, h: FakeResponse(500, {}))
+    with pytest.raises(SourceBlocked, match="kept failing"):
+        client.get(REST, max_retries=0)
+    assert len(session.calls) == 1
+    assert client.sleeps == []

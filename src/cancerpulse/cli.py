@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__
+from cancerpulse import __version__, topics, wikidata
 from cancerpulse.client import (
     Budget,
     CallCapReached,
@@ -90,6 +90,24 @@ def cmd_get_list(args: argparse.Namespace, say: Say, session: Any = None) -> int
     return 1 if failed else 0
 
 
+def cmd_wdqs_probe(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Send one small query to the Wikidata Query Service and report how it answered."""
+    client = make_client(args, session)
+    rows = wikidata.sparql(client, topics.PROBE_QUERY)
+    say(f"the query service answered: {len(rows)} rows ({', '.join(r['item'] for r in rows)})")
+    return 0
+
+
+def cmd_topics(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Build the topic set (three queries and the English Wikipedia's API)."""
+    client = make_client(args, session)
+    summary = topics.build(client, args.seed, args.root, say=say)
+    for key, value in summary.items():
+        say(f"{key}: {value}")
+    say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -117,6 +135,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("list")
     p.add_argument("--accept", default=None)
     p.set_defaults(func=cmd_get_list)
+
+    p = sub.add_parser("wdqs-probe", help="one small query to the Wikidata Query Service")
+    p.set_defaults(func=cmd_wdqs_probe)
+
+    p = sub.add_parser("topics", help="build the topic set")
+    p.add_argument("--seed", default="data/topics/seed.csv")
+    p.set_defaults(func=cmd_topics)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")

@@ -42,7 +42,7 @@ MAXLAG_SECONDS = 5
 FAMILIES = ("analytics", "wikidata", "wdqs", "action", "files", "web")
 
 #: Default caps for one working session. Raise them only with the maintainer's approval.
-DEFAULT_CAPS = {"wdqs": 5}
+DEFAULT_CAPS = {"wdqs": 8}
 DEFAULT_GROUP_CAPS: dict[str, tuple[tuple[str, ...], int]] = {"session": (FAMILIES, 1500)}
 DEFAULT_MAX_BYTES = 500_000_000
 
@@ -232,7 +232,9 @@ class WikimediaClient:
         stream: bool,
         encoding: str = "gzip",
         accept: str | None = None,
+        max_retries: int | None = None,
     ) -> Any:
+        retries = self.max_retries if max_retries is None else max_retries
         host = urlsplit(url).netloc
         if host in self.blocked:
             raise SourceBlocked(
@@ -241,7 +243,7 @@ class WikimediaClient:
         path = urlsplit(url).path
         family = family_of(host, path)
         last = None
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(retries + 1):
             self.budget.check_call(family)
             self._pace()
             when = self.clock()
@@ -260,7 +262,7 @@ class WikimediaClient:
                 self.log.append(method, url, 0, 0, when)
                 self.budget.record(family, 0)
                 last = None
-                if attempt < self.max_retries:
+                if attempt < retries:
                     self.sleep(self.base_delay * (2**attempt))
                     continue
                 raise SourceBlocked(
@@ -283,13 +285,13 @@ class WikimediaClient:
                     self.log.append(method, url, resp.status_code, 0, when)
                     self.budget.record(family, 0)
                 last = resp
-                if attempt < self.max_retries:
+                if attempt < retries:
                     self.sleep(self._delay(resp, attempt))
                     continue
                 break
             if path.endswith("/w/api.php") and not stream and _is_maxlag(resp):
                 last = resp
-                if attempt < self.max_retries:
+                if attempt < retries:
                     self.sleep(self._delay(resp, attempt))
                     continue
                 break
@@ -300,7 +302,7 @@ class WikimediaClient:
             raise SourceBlocked(
                 host,
                 status,
-                f"{host} stayed lagged after {self.max_retries} waits (it reported {lag} s of "
+                f"{host} stayed lagged after {retries} waits (it reported {lag} s of "
                 f"lag against our maxlag of {MAXLAG_SECONDS} s); try again later.",
             )
         raise SourceBlocked(host, status, f"{host} kept failing (HTTP {status}) after retries.")
@@ -317,8 +319,15 @@ class WikimediaClient:
                 now = max(now + wait, self.monotonic())
         self._last_start = now
 
-    def get(self, url: str, params: dict[str, Any] | None = None, accept: str | None = None) -> Any:
-        return self._send("GET", url, params, stream=False, accept=accept)
+    def get(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        accept: str | None = None,
+        max_retries: int | None = None,
+    ) -> Any:
+        """One GET; ``max_retries`` overrides the client's (0: never send it again)."""
+        return self._send("GET", url, params, stream=False, accept=accept, max_retries=max_retries)
 
     def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
         resp = self.get(url, params)

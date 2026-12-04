@@ -220,13 +220,14 @@ def sparql(client: WikimediaClient, query: str) -> list[dict[str, str]]:
     """Run one query on the Wikidata Query Service; each row maps a variable to its value.
 
     Item URIs are shortened to their ids (``http://www.wikidata.org/entity/Q1`` -> ``Q1``).
-    A refusal (HTTP 403, or 429 and 5xx after the client's waits) raises
-    :class:`~cancerpulse.client.SourceBlocked`; the caller stops and never works around it.
+    The query is sent once and never again by itself: a refusal (HTTP 403 or 429), a server
+    error or a timeout raises :class:`~cancerpulse.client.SourceBlocked`, and the caller stops.
     """
     resp = client.get(
         SPARQL_ENDPOINT,
         {"query": query, "format": "json"},
         accept="application/sparql-results+json",
+        max_retries=0,
     )
     resp.raise_for_status()
     rows = []
