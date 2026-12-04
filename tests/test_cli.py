@@ -115,3 +115,67 @@ def test_wdqs_probe_reports_the_rows(tmp_path):
     assert code == 0
     assert "1 rows (Q128581)" in said[-1]
     assert session.calls[0][1] == "https://query.wikidata.org/sparql"
+
+
+def test_pilot_needs_the_drive(tmp_path):
+    import pytest
+
+    with pytest.raises(SystemExit, match="drive"):
+        run(["pilot", "summary"], tmp_path)
+
+
+def test_pilot_steps_through_the_command_line(tmp_path, monkeypatch):
+    import json
+
+    from cancerpulse import pilot
+    from tests.test_pilot import handler
+
+    monkeypatch.setattr(pilot, "TITLES", ("Breast cancer", "Chemotherapy"))
+    monkeypatch.setattr(pilot, "PROJECTS", ("en.wikipedia",))
+    monkeypatch.setattr(pilot, "LATE_START_DAYS", 3)
+    (tmp_path / "data/raw").mkdir(parents=True)
+    (tmp_path / "data/topics").mkdir(parents=True)
+    (tmp_path / "data/topics/topics.csv").write_text(
+        "qid,kind,en_title\nQ1,cancer,Breast cancer\nQ2,treatment,Chemotherapy\n", encoding="utf-8"
+    )
+    (tmp_path / "data/interim/topics").mkdir(parents=True)
+    (tmp_path / "data/interim/topics/titles.csv").write_text(
+        "qid,project,title\nQ1,en.wikipedia,Breast cancer\nQ2,en.wikipedia,Chemotherapy\n",
+        encoding="utf-8",
+    )
+    common = [
+        "--topics", str(tmp_path / "data/topics/topics.csv"),
+        "--titles", str(tmp_path / "data/interim/topics/titles.csv"),
+        "--end", "2015-07-10", "--days", "2031-01-01",
+    ]  # fmt: skip
+    for step in ("views", "redirects", "redirect-views", "moves"):
+        code, said, _ = run(
+            ["pilot", step, *common, "--sample", "Breast cancer"], tmp_path, handler
+        )
+        assert code == 0, said
+    code, said, _ = run(
+        ["pilot", "dp", *common],
+        tmp_path,
+        lambda m, u, p, h: FakeResponse(200, headers={"Content-Length": "0"}),  # an empty file
+    )
+    assert code == 0 and said[0] == "dp: 0 fetched"
+    code, said, _ = run(["pilot", "summary", *common], tmp_path)
+    out = json.loads((tmp_path / "data/interim/pilot/summary.json").read_text())
+    assert out["pairs_fetched"] == 2 and out["late_series_with_a_move_into_the_title"] == 1
+
+
+def test_calendar_sample_writes_the_file(tmp_path, monkeypatch):
+    from datetime import date
+
+    from cancerpulse import events
+    from cancerpulse.models import CalendarEvent
+
+    one = CalendarEvent(
+        event_id="guideline-2021-03-09-x", kind="guideline", name="Lung Cancer: Screening",
+        start=date(2021, 3, 9), body="USPSTF", source_url="https://example.org/x",
+        retrieved=date(2026, 12, 4), provenance="human_written",
+    )  # fmt: skip
+    monkeypatch.setattr(events, "sample_events", lambda pages, retrieved: [one])
+    code, said, _ = run(["calendar-sample"], tmp_path)
+    assert code == 0 and "1 events" in said[0]
+    assert events.read_events(tmp_path / "data/calendar/sample.csv") == [one]

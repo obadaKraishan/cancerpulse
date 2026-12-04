@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, pilot, topics, wikidata
+from cancerpulse import __version__, events, pilot, topics, wikidata
 from cancerpulse.client import (
     Budget,
     CallCapReached,
@@ -149,6 +149,18 @@ def cmd_pilot(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def cmd_calendar_sample(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Write the calendar sample from the primary pages saved under data/interim/pages/."""
+    root = Path(args.root)
+    found = events.sample_events(
+        root / "data" / "interim" / "pages", date.fromisoformat(args.retrieved)
+    )
+    out = root / "data" / "calendar" / "sample.csv"
+    events.write_events(out, found)
+    say(f"{len(found)} events -> {out}")
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -199,6 +211,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--cap", type=int, default=60, help="calls at most for redirect views or moves")
     p.set_defaults(func=cmd_pilot)
+
+    p = sub.add_parser("calendar-sample", help="the calendar sample from saved pages")
+    p.add_argument("--retrieved", default="2026-12-04", help="the day the pages were read")
+    p.set_defaults(func=cmd_calendar_sample)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")
