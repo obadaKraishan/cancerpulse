@@ -1,0 +1,14 @@
+CancerPulse
+Copyright 2026 Obada Kraishan
+
+The CancerPulse software (everything under src/ and tests/) is licensed under the Apache
+License, Version 2.0 (see LICENSE).
+
+Parts of the code are ported from NewsAttention (https://github.com/obadaKraishan/newsattention),
+Apache License 2.0, same author: src/cancerpulse/client.py and src/cancerpulse/durable.py, with
+their tests. docs/provenance.md names the source commit and every change.
+
+No Wikipedia text or page-view data is in this repository.
+
+Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. CancerPulse is an
+independent project and is not endorsed by or affiliated with the Wikimedia Foundation.
