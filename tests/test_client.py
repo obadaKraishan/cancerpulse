@@ -83,7 +83,7 @@ def test_retries_429_and_5xx_with_retry_after_then_succeeds(make_client):
     ]
     client, session = make_client(lambda m, u, p, h: answers.pop(0))
     assert client.get_json(REST) == {"ok": 1}
-    assert client.sleeps == [7.0, 4.0]
+    assert client.sleeps == [7.0, 10.0]
     assert len(session.calls) == 3
 
 
@@ -91,7 +91,7 @@ def test_retry_after_that_is_not_a_number_falls_back_to_backoff(make_client):
     answers = [FakeResponse(429, {}, headers={"Retry-After": "soon"}), FakeResponse(200, {})]
     client, _ = make_client(lambda m, u, p, h: answers.pop(0))
     client.get(REST)
-    assert client.sleeps == [2.0]
+    assert client.sleeps == [5.0]
 
 
 def test_gives_up_after_retries(make_client):
@@ -323,7 +323,7 @@ def test_network_errors_are_logged_and_retried(make_client):
     client, _ = make_client(handler)
     assert client.get(REST).status_code == 200
     assert [r["status"] for r in client.log.rows()] == ["0", "0", "200"]
-    assert client.sleeps == [2.0, 4.0]
+    assert client.sleeps == [5.0, 10.0]
     client, _ = make_client(
         lambda m, u, p, h: (_ for _ in ()).throw(requests.Timeout()), max_retries=1
     )

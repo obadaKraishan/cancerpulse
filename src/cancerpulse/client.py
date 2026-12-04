@@ -14,7 +14,9 @@ caller stops using that source; it never retries or works around a block.
 
 Ported from NewsAttention's ``client.py`` (Apache-2.0, same author). Changes: the User-Agent
 names CancerPulse; the Wikidata Query Service is a family of its own; every byte received
-counts against the byte cap, not only file downloads; and the default caps are this project's.
+counts against the byte cap, not only file downloads; the default caps are this project's; and
+back-off starts at 5 s, since Wikimedia's rate-limit page asks clients to "wait at least five
+seconds" when a 429 or 503 carries no Retry-After header.
 """
 
 from __future__ import annotations
@@ -187,7 +189,7 @@ class WikimediaClient:
         session: Any = None,
         sleep: Callable[[float], None] = time.sleep,
         max_retries: int = 5,
-        base_delay: float = 2.0,
+        base_delay: float = 5.0,
         timeout: float = 60.0,
         min_interval: float = 0.0,
         monotonic: Callable[[], float] = time.monotonic,
