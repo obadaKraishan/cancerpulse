@@ -6,7 +6,8 @@ License, Version 2.0 (see LICENSE).
 
 Parts of the code are ported from NewsAttention (https://github.com/obadaKraishan/newsattention),
 Apache License 2.0, same author: src/cancerpulse/client.py, durable.py, pageviews.py,
-dpviews.py and wikidata.py, with their tests. docs/provenance.md names the source commit and
+dpviews.py and wikidata.py, with their tests, and the PNG writer and pixel font of
+src/cancerpulse/cover.py (the drawing is new). docs/provenance.md names the source commit and
 every change.
 
 No Wikipedia text or page-view data is in this repository.

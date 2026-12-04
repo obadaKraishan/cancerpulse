@@ -69,10 +69,7 @@ Pages: [current README](https://analytics.wikimedia.org/published/datasets/count
 
 - **License.** The READMEs name no license. The dumps license page covers them: "All Analytics
   datasets are available under the Creative Commons Zero (CC0) public domain dedication, unless
-  otherwise specified." (The sentence "Differentially-private data and code is available under a
-  Creative Commons Zero license" was not found on the READMEs, on T267283 or on Meta's
-  differential privacy rationale page; where it is published is an open question. The CC0 rule
-  above is enough.)
+  otherwise specified." This is the license CancerPulse relies on for the country table.
 - **Threshold.** The current README: "Threshold the data so that only rows with >90 pageviews
   (for lower risk countries — >550 pageviews and >1000 pageviews for medium and higher risk
   countries, respectively) are released." T267283: "We have a minimum release threshold of: 90
@@ -182,3 +179,49 @@ Page: [Wikimedia Foundation Trademark Policy](https://foundation.wikimedia.org/w
   [UICC's terms](https://www.uicc.org/terms-and-conditions): HTTP 406 to scripts.
 - The Federal Register's [API documentation](https://www.federalregister.gov/developers/documentation/api/v1):
   scripts are shown a CAPTCHA page; the API itself answers.
+
+## 9. Wikimedia's change in bot detection (2026)
+
+Read on 2026-12-04 with this project's client:
+[KAPOW (bot detection system)](https://wikitech.wikimedia.org/wiki/KAPOW_(bot_detection_system))
+on wikitech, its status task [T442233](https://phabricator.wikimedia.org/T442233), and the
+Wikimedia Foundation's post
+[The New Era of Wikimedia Traffic](https://diff.wikimedia.org/2026/11/19/the-new-era-of-wikimedia-traffic-thinking-beyond-pageviews/)
+(Diff, 2026-11-19).
+
+- **What changed.** "KAPOW … is a bot detection system in the Data Platform. This system
+  classifies traffic data to distinguish automated and human traffic, impacting our pageviews
+  data." The Diff post: "We made large improvements to bot detection in March 2025 and again in
+  late June 2026, including the introduction of KAPOW … These improvements have lowered reported
+  human pageview counts by reclassifying traffic previously identified as human as automated
+  traffic."
+- **When, and how far back.** Deployed 2026-10-26; then a backfill that "will retroactively apply
+  the KAPOW classification to private and public daily datasets, from June 20th to October 26th
+  … Since some of these datasets are public, changes will show on Superset, AQS, Wikistats,
+  Pageviews tool, etc." End of backfill 2026-11-23: "All affected datasets are showing
+  KAPOW-classified data. Hourly and daily datasets: since June 20th".
+- **The per-article API changed too.** AQS is the Analytics API. T442233 ("KAPOW initial
+  backfill", closed as resolved) lists `cassandra_load_pageview_per_article_daily` and
+  `cassandra_load_pageview_per_project_daily` as done for June to October. The daily
+  differentially private country files are not on its list.
+- **Details are private.** "we consider the details of KAPOW to be private, including its code,
+  detailed documentation and output data."
+
+## 10. The calendar's pages for the whole span
+
+- **Federal Register API** (one query: presidential proclamations matching "cancer", published
+  from 2015-06-01; 108 documents, 49 with "Cancer" in the title) and **GovInfo** for each
+  proclamation's official text (the month proclaimed). The API's search for "World Cancer Day"
+  in every document type returned **no document**.
+- **USPSTF:** the site's search for "cancer" (20 topics); each cancer topic's page (date of the
+  final recommendation statement, and links to earlier versions as
+  `/uspstf/recommendation/<topic>-<month>-<year>`); the earlier versions inside the span read
+  on those archived pages (breast January 2016, colorectal June 2016, skin July 2016, aspirin
+  and cancer April 2016).
+- **FDA:** the current notification page (2023-01-19 on). For earlier years FDA's page links
+  "2017-2022" to its own [Archive-It collection](https://wayback.archive-it.org/7993/20201219232235/https://www.fda.gov/drugs/resources-information-approved-drugs/hematologyoncology-cancer-approvals-safety-notifications)
+  (captured 2020-12-19; FDA's collection has no later capture of that page) and "2006-2016" to a
+  [Wayback Machine capture](https://web.archive.org/web/20170111064250/http://www.fda.gov/Drugs/InformationOnDrugs/ApprovedDrugs/ucm279174.htm).
+  The years in between were read from a Wayback Machine capture of the current page taken on
+  2023-01-21, whose table runs from 2020-01-08 to 2023-01-19. Events read from a copy name it in
+  `read_from`; `source_url` is FDA's own address for the notice.

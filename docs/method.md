@@ -1,6 +1,6 @@
 # Method (draft)
 
-**Draft, 2026-12-04, for review before release 0.1.0.** Sources and their terms are quoted in
+**Draft for release 0.1.0 (not released).** Sources and their terms are quoted in
 [sources.md](sources.md); the topic set is described in [topics.md](topics.md); the tables in
 [schema.md](schema.md).
 
@@ -15,80 +15,89 @@ says nothing about any reader's health. CancerPulse holds no data about readers.
 ## 2. Topics
 
 Topics are Wikidata items, so one topic can be followed in every language that has an article
-on it ([topics.md](topics.md)). The set is fixed for each release and listed in `topics`;
-changes between releases are listed in the changelog.
+on it ([topics.md](topics.md)). The set is frozen for each release (`data/topics/v1/`) after a
+person reviews every row a language model drafted; changes between releases are listed in the
+changelog. Language is the main axis: a series is one topic in one Wikipedia, and the 23
+Wikipedias with 100 or more topics are the core for comparisons across languages.
 
 ## 3. Daily views by language
 
 - **Source:** the Wikimedia Analytics API, per article, daily, `all-access`, agent `user`
   (people; Wikimedia labels self-identified bots `spider` and detected automated traffic
   `automated`, and both are left out).
-- **Span:** from 2015-07-01, the API's first day, to the last day whose data are complete.
+- **Span:** from 2015-07-01, the API's first day, to the last full day before the fetch.
 - **Counts are exact.** Days the API leaves out inside a series are zeros (the API omits zero
-  days). A topic with no article in a language has no series there.
-- **Titles.** A series counts views of the article's title. A page renamed inside the span is
-  joined across its old titles at the move dates, and an old title that now redirects to the
-  page keeps adding its readers after the move (NewsAttention's method; [topics.md](topics.md)
-  §3). Views through other redirects (other spellings) are not added to the main measure.
+  days). A series starts on its first day with views; before it there is no row. A topic with no
+  article in a language has no series there.
+- **Titles.** A series counts views of the article's current title. Articles whose views start
+  more than 30 days after 2015-07-01 may have been renamed inside the span: for them the move log
+  is read (as many as the session's budget allows, most-read first), and when a move into the
+  title is found, the old title's views are joined (before the move they were the article's;
+  after it, the old title is a redirect whose readers reach the article; NewsAttention's method).
+  `series` says which series were checked and which were joined. Views through other redirects
+  (other spellings) are not added: the pilot measured them at 1.3% of English views for breast
+  cancer and 2.1% for lung cancer.
 - **One call per series.** A per-article call returns the whole span, so the backfill costs one
-  call per article and language (about 6,200 to 7,000 for the proposed set).
+  call per article and language, and each week's update one more.
+- **The denominator:** each Wikipedia's daily total views (agent `user`) from the API's
+  aggregate, in `totals_daily`, so that a topic's share of a language's reading can be followed.
 
 ## 4. Daily views by country
 
-- **Source:** Wikimedia's differentially private `country_project_page` files, used **as
-  published**: the noise is never removed, missing rows are never treated as zeros and nothing
-  is filled in.
-- **Threshold.** A page appears for a country, project and day only when its noisy count is
-  above the release threshold: **90 views** for lower-risk countries in the current set (from
-  2023-02-06), 550 and 1,000 for medium and higher-risk countries (published from 2024-02-15),
-  450 in the 2017–2023 set and 3,500 in the 2015–2017 set. This threshold is stated with every
-  country figure. Rare cancers, small languages and small countries mostly fall below it.
-- **Three methods.** The three sets differ in noise, thresholds and which views they count (the
-  current set counts only the first 10 unique views of a device a day, on pages with more than
-  150 views that day). A series that crosses 2017-02-09 or 2023-02-06 changes method there and
-  must not be read as one continuous series. CancerPulse's first release uses the current set
-  only; the historical sets are an option.
+- **Source:** Wikimedia's differentially private `country_project_page` files from 2023-02-06,
+  used **as published**: the noise is never removed, missing rows are never treated as zeros and
+  nothing is filled in. The files are read where another project of the same maintainer already
+  keeps them, without changing them; a day missing there is fetched only when it is absent there.
+- **Threshold.** A page appears for a country, project and day only when its noisy count passed
+  the release threshold: **90 views** for lower-risk countries, 550 and 1,000 for medium and
+  higher-risk countries (published from 2024-02-15). The README says rows "with >90 pageviews"
+  are released; the files hold rows of exactly 90, which are kept as published. This threshold
+  is stated with every country figure (`release_threshold` on every row). Rare cancers, small
+  languages and small countries mostly fall below it: the table is thin.
+- **The historical sets** (2015 to 2023, thresholds 3,500 and 450) stay out.
 - **Known gaps:** United States rows from 2023-02-06 to 2023-09-19 and seven days in 2023 come
-  from a smaller rebuild; the file for 2026-11-08 is empty.
+  from a smaller rebuild; the file for 2026-11-08 was empty when published.
 - **Not comparable with the language counts.** Country figures count unique views per device,
   with noise; the language counts count all views. The two are never added or subtracted.
 - Countries on the Country and Territory Protection List's "not published" class never appear.
 
 ## 5. The calendar
 
-Events that may move attention, each with its date, its name as the source gives it and a link
-to the primary page of the body that set or published it: US awareness months (presidential
-proclamations in the Federal Register), USPSTF final recommendations on cancer screening, and
-FDA's oncology approval notices. World Cancer Day (UICC) waits until its terms have been read.
-No text of these pages is copied beyond names. Each event is linked to the topics it concerns.
-Events are context for reading the series; their effect is not assumed.
+US awareness months (presidential proclamations), USPSTF final recommendations on cancer and FDA
+oncology approval notices from July 2015 on, each with its date, its name as the source gives it
+and a link to the source's own page; see [calendar.md](calendar.md). No text of these pages is
+copied beyond names. Each event is linked to the topics its name (or notice) names. World Cancer
+Day is recorded only when a US federal page names it with its date; none was found.
 
-## 6. Public figures' diagnoses (optional, not collected)
+## 6. No people
 
-If the maintainer decides to include them: only diagnoses the person made public themselves,
-stated in the person's own Wikipedia article with a citation, of people who were adults at the
-time; only the person's Wikidata id, the cancer as stated, the date and the links. This follows
-the stricter of Wikipedia's policy on living people and Wikidata's ("Values for living
-individuals should generally not be supplied unless they can be considered widespread public
-knowledge or are openly supplied by the individual themselves").
+A table of public figures' announced diagnoses was considered and is not part of release 0.1.0.
+Its rules stay in the code (only diagnoses the person made public themselves, stated with a
+citation in the person's own Wikipedia article, of adults; only an id, the cancer as stated, a
+date and links), and no person is collected.
 
 ## 7. Updates
 
-Daily rows, released weekly: a job fetches each new day after its data are complete (the
-per-article API is loaded within hours; a country file is posted at about 02:30 UTC the next
-day), checks it, and publishes a new version once a week. A day is fetched once; corrections are
-announced.
+Daily rows, released weekly: on Tuesdays a job on the maintainer's computer fetches the new days,
+rebuilds the tables and the pack, checks them and opens a pull request on the dataset
+([automation.md](automation.md)). A day's language counts are fetched once; corrections are
+announced in the changelog.
 
 ## 8. Limits
 
 - Page views reflect who reads Wikipedia and how they reach it. Changes in search engines, in
   answers shown before a click, in Wikipedia's apps and in Wikimedia's bot detection can move the
-  counts without any change in interest; a reported rewrite of the 2026 dumps moved some views
-  between the `user` and `automated` agents. Long-run trends need this caution.
+  counts without any change in interest.
+- **Bot detection changed in 2026.** Wikimedia classified more traffic as automated with a new
+  system, deployed on 2026-10-26 and applied back to 2026-06-20 in the daily data the API serves
+  ([sources.md](sources.md#9-wikimedias-change-in-bot-detection-2026)); an earlier change came in
+  March 2025. Human views from those dates on are counted under the new rules. In the totals of
+  the 23 core Wikipedias the change shows no sharp break on 2026-06-20 (see the release notes for
+  the measured step). Long-run trends need this caution.
 - Languages are not countries. A language's counts mix readers from many places.
 - Wikidata's codes and sitelinks contain errors; the topic set is reviewed by hand at each
   release, and its exclusion list is published.
-- The calendar is US-centred at first (its public sources are US agencies) and incomplete.
+- The calendar is US-centred (its public sources are US agencies) and incomplete.
 
 ## 9. An explorer (optional)
 
