@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import re
 
 import pytest
@@ -11,6 +12,7 @@ from cancerpulse.client import (
     CallCapReached,
     SourceBlocked,
     UsageLog,
+    WikimediaClient,
     family_of,
     now_utc,
     user_agent,
@@ -286,14 +288,34 @@ def test_stream_retry_is_logged(make_client, tmp_path):
     assert [r["status"] for r in client.log.rows()] == ["503", "200"]
 
 
-def test_min_interval_spaces_requests(make_client):
-    # Starts: 0.0; then 0.1 (waits 0.25, but the sleep ends late, at 0.42); then 0.5, which
-    # must wait until 0.42 + 0.35, not 0.35 + 0.35; then 5.0, which does not wait.
-    ticks = iter([0.0, 0.1, 0.42, 0.5, 0.77, 5.0])
-    client, _ = make_client(ok(), min_interval=0.35, monotonic=lambda: next(ticks))
+def test_min_interval_spaces_requests_from_their_real_start(tmp_path):
+    """Each sleep ends 0.05 s late and each request takes 0.1 s; the next request's wait
+    counts from when the last one really started."""
+    from tests.conftest import FakeSession
+
+    t = [0.0]
+    starts = []
+
+    def sleep(s):
+        t[0] += s + 0.05
+
+    def handler(method, url, params, headers):
+        starts.append(t[0])
+        t[0] += 0.1
+        return FakeResponse(200, {"ok": 1})
+
+    client = WikimediaClient(
+        UsageLog(tmp_path / "log.csv"), session=FakeSession(handler), sleep=sleep,
+        monotonic=lambda: t[0], min_interval=0.35,
+    )  # fmt: skip
     for _ in range(4):
         client.get(REST)
-    assert client.sleeps == [pytest.approx(0.25), pytest.approx(0.27)]
+    t[0] += 10
+    client.get(REST)
+    gaps = [b - a for a, b in itertools.pairwise(starts)]
+    assert all(g >= 0.35 for g in gaps)
+    assert gaps[0] == pytest.approx(0.40)  # waited 0.25, ended 0.05 late
+    assert gaps[-1] == pytest.approx(10.1)  # no wait after a long pause
 
 
 def test_group_cap_covers_wikipedia_and_wikidata(make_client):

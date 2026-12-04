@@ -101,3 +101,4 @@ def make_client(tmp_path: Any) -> Callable[..., tuple[WikimediaClient, FakeSessi
 def _private_lock_file(tmp_path: Any, monkeypatch: Any) -> None:
     """Tests never touch the shared Wikimedia lock in the user's cache folder."""
     monkeypatch.setenv("WIKIMEDIA_LOCK_FILE", str(tmp_path / "wikimedia.lock"))
+    monkeypatch.setenv("CANCERPULSE_PACE_FILE", str(tmp_path / "analytics.pace"))

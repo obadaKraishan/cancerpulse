@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import multiprocessing
 import threading
 import time
@@ -217,3 +218,58 @@ def test_cache_folder_off_macos(monkeypatch, tmp_path):
     assert lk.cache_folder() == Path.home() / ".cache"
     monkeypatch.setattr(lk.sys, "platform", "darwin")
     assert lk.cache_folder() == Path.home() / "Library" / "Caches"
+
+
+def test_pacer_waits_from_the_marked_start(tmp_path):
+    clock = Clock()
+    pacer = lk.Pacer(tmp_path / "p", interval=1.05, wall=clock, sleep=clock.sleep)
+    with pacer.turn() as mark:
+        clock.t += 0.4  # waited for the shared lock
+        mark()
+        clock.t += 0.2
+    assert float((tmp_path / "p").read_text()) == pytest.approx(1000.4 + 1.05)
+    with pacer.turn():
+        pass
+    assert clock.slept == [pytest.approx(0.85)]
+
+
+def test_pacer_path_reads_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv(lk.PACE_ENV, str(tmp_path / "a.pace"))
+    assert lk.pace_path() == tmp_path / "a.pace"
+    monkeypatch.delenv(lk.PACE_ENV)
+    assert lk.pace_path().name == "analytics.pace"
+
+
+def test_two_clients_share_analytics_pacing(tmp_path):
+    """Two clients (as two processes would) never start Analytics calls closer than 1.05 s,
+    and a wait for the shared lock does not shorten the next gap."""
+    clock = Clock()
+    starts = []
+
+    def handler(method, url, params, headers):
+        starts.append(clock.t)
+        clock.t += 0.1
+        return FakeResponse(200, {"ok": 1})
+
+    def client() -> WikimediaClient:
+        return WikimediaClient(
+            UsageLog(tmp_path / "log.csv"),
+            session=FakeSession(handler),
+            sleep=clock.sleep,
+            monotonic=clock,
+            min_interval=1.05,
+            lock=lk.WikimediaLock(tmp_path / "l", wall=clock, sleep=clock.sleep),
+            pacers={"analytics": lk.Pacer(tmp_path / "p", wall=clock, sleep=clock.sleep)},
+        )
+
+    a, b = client(), client()
+    url = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/x"
+    for _ in range(3):
+        a.get(url)
+        b.get(url)
+        a.get("https://en.wikipedia.org/w/api.php")  # not paced as Analytics
+    gaps = [y - x for x, y in itertools.pairwise(starts)]
+    analytics = [s for i, s in enumerate(starts) if i % 3 != 2]
+    agaps = [y - x for x, y in itertools.pairwise(analytics)]
+    assert min(agaps) >= 1.05 - 1e-9
+    assert min(gaps) >= lk.MIN_INTERVAL - 1e-9

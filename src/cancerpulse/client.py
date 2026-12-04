@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 import requests
 
 from cancerpulse import __version__, durable
-from cancerpulse.lock import WikimediaLock, is_wikimedia_host
+from cancerpulse.lock import Pacer, WikimediaLock, is_wikimedia_host
 
 CONTACT_URL = "https://github.com/obadaKraishan"
 LOG_FIELDS = ["time", "method", "host", "path", "status", "bytes"]
@@ -198,9 +198,11 @@ class WikimediaClient:
         monotonic: Callable[[], float] = time.monotonic,
         clock: Callable[[], str] = now_utc,
         lock: WikimediaLock | None = None,
+        pacers: dict[str, Pacer] | None = None,
     ) -> None:
         self.log = log
         self.lock = lock
+        self.pacers = pacers or {}
         self._holding = False
         self.budget = budget or Budget()
         self.session = session if session is not None else requests.Session()
@@ -227,6 +229,16 @@ class WikimediaClient:
                 yield
             finally:
                 self._holding = False
+
+    @contextlib.contextmanager
+    def _paced(self, family: str) -> Iterator[Callable[[], None]]:
+        """This project's own pacing for the family across its processes (when set)."""
+        pacer = self.pacers.get(family)
+        if pacer is None:
+            yield lambda: None
+            return
+        with pacer.turn() as mark:
+            yield mark
 
     def _headers(self, encoding: str = "gzip", accept: str | None = None) -> dict[str, str]:
         headers = {"User-Agent": user_agent(), "Accept-Encoding": encoding}
@@ -266,7 +278,11 @@ class WikimediaClient:
             self.budget.check_call(family)
             self._pace()
             try:
-                with self._turn(host, family):
+                with self._paced(family) as mark, self._turn(host, family):
+                    mark()
+                    # The request starts now, after any wait for the lock: the next one's own
+                    # pacing counts from here.
+                    self._last_start = self.monotonic()
                     when = self.clock()
                     self.last_when = when
                     resp = self.session.request(

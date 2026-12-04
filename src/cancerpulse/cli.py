@@ -38,7 +38,7 @@ from cancerpulse.client import (
     WikimediaClient,
     now_utc,
 )
-from cancerpulse.lock import WikimediaLock, in_quiet_window
+from cancerpulse.lock import Pacer, WikimediaLock, in_quiet_window
 
 MIN_INTERVAL = 1.05  # seconds between request starts: at most about 57 requests a minute
 ENV_SINCE = "CANCERPULSE_SINCE"
@@ -88,7 +88,12 @@ def make_client(args: argparse.Namespace, session: Any = None) -> WikimediaClien
     )
     lock = WikimediaLock(args.lock_file) if args.lock_file else WikimediaLock()
     return WikimediaClient(
-        log, budget=budget, session=session, min_interval=args.min_interval, lock=lock
+        log,
+        budget=budget,
+        session=session,
+        min_interval=args.min_interval,
+        lock=lock,
+        pacers={"analytics": Pacer()},
     )
 
 

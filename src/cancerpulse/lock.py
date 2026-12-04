@@ -138,6 +138,61 @@ class WikimediaLock:
                     fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+PACE_ENV = "CANCERPULSE_PACE_FILE"
+#: CancerPulse's own Analytics pacing, shared by all of its processes (at least 1.05 s apart).
+ANALYTICS_INTERVAL = 1.05
+
+
+def pace_path() -> Path:
+    env = os.environ.get(PACE_ENV)
+    return Path(env).expanduser() if env else cache_folder() / "cancerpulse" / "analytics.pace"
+
+
+class Pacer:
+    """This project's pacing for one family of calls across all of its processes.
+
+    A small file holds the wall-clock time before which the next call of the family may start.
+    ``with pacer.turn() as mark:`` waits for it and holds the file's ``flock`` for the length of
+    the call; ``mark()`` records the moment the call really starts, and the next may start
+    ``interval`` seconds after it. Take the pacer before the shared Wikimedia lock, never after.
+    """
+
+    def __init__(
+        self,
+        path: Path | str | None = None,
+        interval: float = ANALYTICS_INTERVAL,
+        wall: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.path = Path(path) if path is not None else pace_path()
+        self.interval = interval
+        self.wall = wall
+        self.sleep = sleep
+
+    @contextlib.contextmanager
+    def turn(self) -> Iterator[Callable[[], None]]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a+", encoding="utf-8") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                wait = next_allowed(fh) - self.wall()
+                if wait > 0:
+                    self.sleep(wait)
+                started = [self.wall()]
+
+                def mark() -> None:
+                    started[0] = self.wall()
+
+                try:
+                    yield mark
+                finally:
+                    set_next_allowed(fh, started[0] + self.interval)
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def in_quiet_window(now: datetime | None = None) -> bool:
     """True on Mondays from 10:30 to 13:00 Central time (``now`` aware, default: the clock)."""
     local = (now or datetime.now(timezone.utc)).astimezone(CENTRAL)
