@@ -106,7 +106,7 @@ def test_topics_round_trip_and_language_counts(tmp_path):
     counts = topics.language_counts(rows, {"Q1": {"en.wikipedia": "A", "de.wikipedia": "A"},
                                            "Q2": {"en.wikipedia": "B"}})  # fmt: skip
     assert counts[0] == {"project": "en.wikipedia", "cancer": 1, "screening": 0, "treatment": 0,
-                         "drug": 1, "all": 2}  # fmt: skip
+                         "prevention": 0, "drug": 1, "all": 2}  # fmt: skip
 
 
 def test_cached_sparql_sends_a_query_once(make_client, tmp_path):

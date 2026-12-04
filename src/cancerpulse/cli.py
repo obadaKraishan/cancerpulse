@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, events, pilot, topics, wikidata
+from cancerpulse import __version__, events, pilot, review, topics, wikidata
 from cancerpulse.client import (
     DEFAULT_CAPS,
     DEFAULT_GROUP_CAPS,
@@ -142,6 +142,59 @@ def cmd_topics(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def cmd_review(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """``sheet``: write the review workbook; ``apply``: freeze the topic set from its answers."""
+    root = Path(args.root)
+    topics_, titles, exclusions = review.load_build(root)
+    items = review.load_cancer_items(root)
+    client = make_client(args, session)
+    prevention, prevention_titles, unresolved = review.prevention_candidates(client, root)
+    if unresolved:
+        say(f"prevention titles with no article: {', '.join(unresolved)}")
+    if args.step == "sheet":
+        rows = review.sheet_rows(topics_, exclusions, prevention, items)
+        review.write_sheet(args.sheet, rows)
+        by_section: dict[str, int] = {}
+        for r in rows:
+            by_section[r["section"]] = by_section.get(r["section"], 0) + 1
+        say(f"{len(rows)} rows ({by_section}) -> {args.sheet}")
+        return 0
+    answers = review.read_answers(args.sheet)
+    edited: dict[str, Any] = {}
+    for a in answers:
+        if a["answer"] != "edit":
+            continue
+        edit = review.parse_edit(a["edit_to"])
+        if edit.title:
+            cache = root / "data" / "interim" / "topics"
+            found = topics.cached_resolve(
+                client, [edit.title], cache / f"resolved_edit_{a['qid']}.json"
+            )[edit.title]
+            if not found.qid:
+                raise review.ReviewError(f"{a['qid']}: no article titled {edit.title!r}")
+            rows = topics.cached_sparql(
+                client, topics.SEED_ARTICLES_QUERY % f"wd:{found.qid}",
+                cache / f"wdqs_edit_{a['qid']}.json",
+            )  # fmt: skip
+            item = topics.collect_articles(rows).get(found.qid, {"label": None, "titles": {}})
+            new = review.Topic(
+                qid=found.qid, kind=a["kind"] or "treatment", label_en=item["label"],
+                en_title=found.title, wikipedias=len(item["titles"]), selected_by="seed_list",
+                provenance="llm_drafted_human_edited", model=topics.SEED_MODEL,
+            )  # fmt: skip
+            edited[a["qid"]] = (new, item["titles"])
+    frozen = review.freeze(
+        answers, topics_, titles, exclusions, prevention, prevention_titles, items, edited
+    )
+    core = review.core_projects(root / "data" / "topics" / "languages.csv")
+    out = root / "data" / "topics" / f"v{args.version}"
+    review.write_frozen(out, frozen, core)
+    for key, value in frozen.counts.items():
+        say(f"{key}: {value}")
+    say(f"topic set v{args.version} -> {out}")
+    return 0
+
+
 def raw_dir(root: Path) -> Path:
     """``data/raw``, which must lead to a folder (the external drive must be mounted)."""
     raw = root / "data" / "raw"
@@ -231,6 +284,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("topics", help="build the topic set")
     p.add_argument("--seed", default="data/topics/seed.csv")
     p.set_defaults(func=cmd_topics)
+
+    p = sub.add_parser("review", help="the topic review: the sheet, then its answers applied")
+    p.add_argument("step", choices=["sheet", "apply"])
+    p.add_argument("--sheet", default="data/interim/review/topic_review_v1.xlsx")
+    p.add_argument("--version", type=int, default=1, help="the topic set's version")
+    p.set_defaults(func=cmd_review)
 
     p = sub.add_parser("pilot", help="one step of the pilot")
     p.add_argument(

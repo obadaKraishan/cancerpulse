@@ -45,7 +45,7 @@ class Topic(Record):
     """One Wikidata item followed in every Wikipedia that has an article on it."""
 
     qid: str = Field(pattern=QID)
-    kind: Literal["cancer", "screening", "treatment", "drug"]
+    kind: Literal["cancer", "screening", "treatment", "prevention", "drug"]
     label_en: str | None = None
     en_title: str | None = None
     icd10: tuple[str, ...] = ()

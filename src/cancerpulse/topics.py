@@ -79,7 +79,7 @@ SELECT ?drug ?label (COUNT(DISTINCT ?item) AS ?cancers) (SAMPLE(?n) AS ?sitelink
 """
 )
 
-KINDS = ("cancer", "screening", "treatment", "drug")
+KINDS = ("cancer", "screening", "treatment", "prevention", "drug")
 SEED_FIELDS = ["kind", "en_title", "note"]
 TOPIC_FIELDS = [
     "qid", "kind", "label_en", "en_title", "icd10", "icd10cm", "icd11", "wikipedias",
