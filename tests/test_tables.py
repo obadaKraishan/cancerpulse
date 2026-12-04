@@ -64,7 +64,7 @@ def world(tmp_path, monkeypatch):
         provenance="human_written")])  # fmt: skip
     renames = build / "renames" / "renames.json"
     renames.parent.mkdir(parents=True)
-    old = backfill.views_path(raw, START, END, "de.wikipedia", "Q1").with_name("old.json.gz")
+    old = backfill.old_title_path(raw, START, END, "de.wikipedia", "Q1", "Mammakarzinom")
     backfill.write_gz(old, {"status": 200, "body": {"items": items([(2, 5)])}})
     renames.write_text(json.dumps({
         "checked": [["Q1", "de.wikipedia"]],

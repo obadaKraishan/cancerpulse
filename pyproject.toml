@@ -72,6 +72,8 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # Test fixtures copy long lines from real answers (directory listings, API bodies).
 "tests/*" = ["E501"]
+# The data card and the licenses are Markdown templates whose table rows are long lines.
+"src/cancerpulse/release.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

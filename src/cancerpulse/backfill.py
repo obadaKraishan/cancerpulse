@@ -21,6 +21,7 @@ Monday quiet window (:func:`cancerpulse.lock.wait_out_quiet_window`).
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -47,6 +48,12 @@ def window(start: date, end: date) -> str:
 
 def views_path(raw: Path, start: date, end: date, project: str, qid: str) -> Path:
     return raw / "views" / window(start, end) / project / f"{qid}.json.gz"
+
+
+def old_title_path(raw: Path, start: date, end: date, project: str, qid: str, title: str) -> Path:
+    """An old title's answer: the item's id and a short hash of the title, never the title."""
+    digest = hashlib.sha1(title.encode("utf-8")).hexdigest()[:8]
+    return raw / "views" / window(start, end) / project / f"{qid}.old-{digest}.json.gz"
 
 
 def totals_path(raw: Path, start: date, end: date, project: str, agent: str = AGENT) -> Path:

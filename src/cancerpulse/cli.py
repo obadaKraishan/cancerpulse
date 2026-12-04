@@ -23,6 +23,7 @@ from cancerpulse import (
     country,
     events,
     pilot,
+    release,
     review,
     shift,
     tables,
@@ -466,6 +467,109 @@ def cmd_validate(args: argparse.Namespace, say: Say, session: Any = None) -> int
     return 1 if result["problems"] else 0
 
 
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def pack_facts(root: Path, topic_dir: Path, end: date) -> dict[str, Any]:
+    """What the card says about this build, from the run's own summaries (counts only)."""
+    build = build_dir(root)
+    counts = _json(topic_dir / "review_counts.json") or {}
+    kinds = counts.get("topics", {})
+    answers = counts.get("answers", {})
+    kept = sum(v for k, v in answers.items() if k.endswith(":keep"))
+    changed = sum(v for k, v in answers.items() if k.endswith(":edit"))
+    dropped = sum(v for k, v in answers.items() if k.endswith(":drop"))
+    renames = _json(build / "renames" / "summary.json") or {}
+    cov = _json(build / "country" / f"coverage_{topic_dir.name}.json") or {}
+    cal = _json(build / "calendar_notes.json") or {}
+    sh = _json(build / "shift_2026-06-20.json") or {}
+    both = sh.get("sum_of_wikipedias_with_both_agents", {})
+    series = review.read_series(topic_dir / "series.csv")
+    return {
+        "kinds": ", ".join(f"{n:,} {k}" for k, n in kinds.items()),
+        "topics": counts.get("topics_all"),
+        "series": f"{len(series):,}",
+        "wikipedias": len({s["project"] for s in series}),
+        "review": f"{kept} kept, {changed} changed, {dropped} dropped",
+        "renames": (
+            f"{renames.get('late_series', '?')} series start late; "
+            f"{renames.get('checked', '?')} checked, {renames.get('renamed', '?')} "
+            "renamed and joined"
+        )
+        if renames
+        else "not yet checked",
+        "country": (
+            f"Over {cov.get('days_with_file', '?')} days, "
+            f"{cov.get('series_with_any_row_ever', '?')} of "
+            f"{cov.get('series_in_set', '?')} series ever had a country row; on a "
+            f"median day {cov.get('series_with_a_row_per_day', {}).get('median', '?')} "
+            "did."
+        )
+        if cov
+        else "",
+        "calendar": (
+            f"{cal.get('by_kind', {}).get('awareness_month', 0)} US awareness months "
+            "(presidential proclamations), "
+            f"{cal.get('by_kind', {}).get('guideline', 0)} USPSTF final "
+            f"recommendations on cancer and {cal.get('by_kind', {}).get('approval', 0)} "
+            "FDA oncology approval notices, each with its source; dates, names and "
+            "links only."
+        )
+        if cal
+        else "",
+        "shift": (
+            f"Across the 23 core Wikipedias the median daily `user` views of the 28 days "
+            f"from 2026-06-20 were {both.get('user', {}).get('step', '?')} times those of "
+            f"the 28 days before ({both.get('user', {}).get('step_year_before', '?')} a "
+            "year earlier); no sharp break shows on the day."
+        )
+        if both
+        else "",
+        "open_points": "\n".join(f"{i}. {t}" for i, t in enumerate(OPEN_POINTS, start=1)),
+    }
+
+
+OPEN_POINTS = (
+    "The country files' README says rows with more than 90 views are released; the files hold "
+    "rows of exactly 90. The table keeps them as published.",
+    "FDA notices from 2015 to 2016 and from 2020 to January 2023 were read from Wayback Machine "
+    "captures of FDA's own page (FDA's page links the first), and 2017 to 2020 from FDA's "
+    "Archive-It collection; `read_from` names the copy.",
+    "Country files missing: 2026-11-08 (empty when published) and the days after the latest "
+    "file read.",
+    "Calendar topics are linked by matching names; FDA's former page also lists blood-disorder "
+    "approvals, which link to no topic.",
+    "The Hugging Face name `obadakr/cancerpulse` is proposed, not created.",
+)
+
+
+def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """``build`` a pack locally from the tables, or ``check`` one. Nothing is uploaded."""
+    root = Path(args.root)
+    build = build_dir(root)
+    pack = Path(args.pack) if args.pack else build / "release" / args.version
+    if args.step == "build":
+        topic_dir = root / args.topic_dir
+        end = date.fromisoformat(args.end)
+        manifest = release.build(
+            build / "tables", pack, args.version, end, f"v{topic_dir.name.lstrip('v')}",
+            pack_facts(root, topic_dir, end), root / "CITATION.cff", say=say,
+        )  # fmt: skip
+        say(
+            f"pack {args.version}: {len(manifest['files'])} files, "
+            f"{sum(f['bytes'] for f in manifest['files']) / 1e6:,.1f} MB -> {pack}"
+        )
+    problems = release.check(pack, raw_dir(root) if args.raw else None)
+    (build / f"release_check_{pack.name}.json").write_text(
+        json.dumps({"pack": pack.name, "problems": problems}, indent=1) + "\n", "utf-8"
+    )
+    for p in problems:
+        say(f"problem: {p}")
+    say("release check: " + ("all rules pass" if not problems else f"{len(problems)} PROBLEMS"))
+    return 1 if problems else 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -566,6 +670,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("validate", help="check the built tables")
     p.add_argument("--end", required=True, help="the last day of the span")
     p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("release", help="build or check the release pack (nothing uploaded)")
+    p.add_argument("step", choices=["build", "check"])
+    p.add_argument("--version", default="0.1.0")
+    p.add_argument("--pack", default=None, help="the pack folder (default: data/build/release)")
+    p.add_argument("--topic-dir", default="data/topics/v1")
+    p.add_argument("--end", default=None, help="the last day of the span (build)")
+    p.add_argument("--raw", action="store_true", help="also check the raw files' names")
+    p.set_defaults(func=cmd_release)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")
