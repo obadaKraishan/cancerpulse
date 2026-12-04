@@ -19,6 +19,7 @@ from typing import Any
 from cancerpulse import (
     __version__,
     backfill,
+    calendar_build,
     country,
     events,
     pilot,
@@ -417,6 +418,27 @@ def cmd_calendar_sample(args: argparse.Namespace, say: Say, session: Any = None)
     return 0
 
 
+def cmd_calendar(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """The calendar for the whole span, from the saved primary pages (no requests)."""
+    root = Path(args.root)
+    v1 = root / "data" / "topics" / "v1" / "topics.csv"
+    set_ = topics.read_topics(v1 if v1.exists() else root / "data" / "topics" / "topics.csv")
+    found, notes = calendar_build.build(
+        root / "data" / "interim" / "pages",
+        date.fromisoformat(args.retrieved),
+        set_,
+        date.fromisoformat(args.end),
+    )
+    events.write_events(root / "data" / "calendar" / "events.csv", found)
+    out = build_dir(root) / "calendar_notes.json"
+    out.write_text(json.dumps(notes, indent=1) + "\n", encoding="utf-8")
+    say(
+        f"{len(found)} events -> data/calendar/events.csv; {notes['by_kind']}; "
+        f"without a topic: {notes['without_topic']}"
+    )
+    return 0
+
+
 def cmd_log_call(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Add a row for a request made by another tool (for example ``gh`` or ``kaggle``)."""
     usage_log(Path(args.root)).append(args.method, args.url, args.status, args.bytes, now_utc())
@@ -503,6 +525,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("calendar-sample", help="the calendar sample from saved pages")
     p.add_argument("--retrieved", default="2026-12-04", help="the day the pages were read")
     p.set_defaults(func=cmd_calendar_sample)
+
+    p = sub.add_parser("calendar", help="the calendar for the whole span, from saved pages")
+    p.add_argument("--retrieved", default="2026-12-04", help="the day the pages were read")
+    p.add_argument("--end", required=True, help="the last day of the span")
+    p.set_defaults(func=cmd_calendar)
 
     p = sub.add_parser("log-call", help="log a request another tool made")
     p.add_argument("method")

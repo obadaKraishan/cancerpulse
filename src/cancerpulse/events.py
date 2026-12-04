@@ -35,7 +35,7 @@ PROCLAIM_RE = re.compile(
 )
 EVENT_FIELDS = [
     "event_id", "kind", "name", "start", "end", "country", "body", "source_url", "source_date",
-    "retrieved", "topics", "provenance", "model",
+    "retrieved", "topics", "read_from", "provenance", "model",
 ]  # fmt: skip
 
 
@@ -53,7 +53,12 @@ def month_end(year: int, month: int) -> date:
 
 
 def proclaimed_month(text: str) -> tuple[int, int] | None:
-    """``(year, month)`` from a proclamation's "do hereby proclaim October 2024 as …"."""
+    """``(year, month)`` from a proclamation's "do hereby proclaim October 2024 as …".
+
+    GovInfo's text carries the printed page's number where a page breaks (``[[Page 53454]]``),
+    sometimes inside that phrase; such markers are skipped.
+    """
+    text = re.sub(r"\s+", " ", re.sub(r"\[\[Page \d+\]\]", " ", text))
     match = PROCLAIM_RE.search(text)
     if not match:
         return None

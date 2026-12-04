@@ -69,6 +69,11 @@ class CalendarEvent(Record):
     source_date: date | None = Field(None, description="the date the source gives the event")
     retrieved: date
     topics: tuple[str, ...] = Field((), description="Wikidata ids of the topics it concerns")
+    read_from: str | None = Field(
+        None,
+        pattern=r"^https://",
+        description="an archived copy of the source page, when the page was read through one",
+    )
 
     @field_validator("topics")
     @classmethod
