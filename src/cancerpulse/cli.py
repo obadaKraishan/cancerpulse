@@ -18,6 +18,9 @@ from typing import Any
 
 from cancerpulse import __version__, events, pilot, topics, wikidata
 from cancerpulse.client import (
+    DEFAULT_CAPS,
+    DEFAULT_GROUP_CAPS,
+    DEFAULT_MAX_BYTES,
     Budget,
     CallCapReached,
     SourceBlocked,
@@ -25,9 +28,12 @@ from cancerpulse.client import (
     WikimediaClient,
     now_utc,
 )
+from cancerpulse.lock import WikimediaLock
 
 MIN_INTERVAL = 1.05  # seconds between request starts: at most about 57 requests a minute
 ENV_SINCE = "CANCERPULSE_SINCE"
+#: A session's caps, as the maintainer approved them (gitignored; the defaults apply without it).
+CAPS_FILE = Path("data") / "interim" / "session_caps.json"
 
 Say = Callable[[str], None]
 
@@ -43,10 +49,37 @@ def usage_log(root: Path) -> UsageLog:
     return UsageLog(root / "data" / "usage_log.csv")
 
 
+def session_caps(root: Path) -> dict[str, Any]:
+    """The caps for this session: ``data/interim/session_caps.json`` when it exists, e.g.
+    ``{"caps": {"analytics": 8000, "wdqs": 8}, "groups": {"action": [["action", "wikidata"],
+    1500]}, "max_bytes": 6000000000}``; otherwise the client's defaults."""
+    path = root / CAPS_FILE
+    if not path.exists():
+        return {"caps": DEFAULT_CAPS, "groups": DEFAULT_GROUP_CAPS, "max_bytes": DEFAULT_MAX_BYTES}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    groups = {k: (tuple(v[0]), int(v[1])) for k, v in data.get("groups", {}).items()}
+    return {
+        "caps": {k: int(v) for k, v in data.get("caps", {}).items()},
+        "groups": groups,
+        "max_bytes": int(data.get("max_bytes", DEFAULT_MAX_BYTES)),
+    }
+
+
 def make_client(args: argparse.Namespace, session: Any = None) -> WikimediaClient:
-    log = usage_log(Path(args.root))
-    budget = Budget.from_log(log.rows(), args.since)
-    return WikimediaClient(log, budget=budget, session=session, min_interval=args.min_interval)
+    root = Path(args.root)
+    log = usage_log(root)
+    caps = session_caps(root)
+    budget = Budget.from_log(
+        log.rows(),
+        args.since,
+        caps=caps["caps"],
+        max_bytes=caps["max_bytes"],
+        group_caps=caps["groups"],
+    )
+    lock = WikimediaLock(args.lock_file) if args.lock_file else WikimediaLock()
+    return WikimediaClient(
+        log, budget=budget, session=session, min_interval=args.min_interval, lock=lock
+    )
 
 
 def cmd_get(args: argparse.Namespace, say: Say, session: Any = None) -> int:
@@ -176,6 +209,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--since", default=default_since(), help="count calls in the usage log from this time"
     )
     parser.add_argument("--min-interval", type=float, default=MIN_INTERVAL)
+    parser.add_argument(
+        "--lock-file", default=None, help="the shared lock (else $WIKIMEDIA_LOCK_FILE)"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("get", help="save one URL under data/interim/pages/")

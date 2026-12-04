@@ -2,7 +2,8 @@
 
 Every request:
 - carries the project's User-Agent, with a contact URL and never an email address;
-- waits for the previous request to finish (the client is strictly sequential);
+- waits for the previous request to finish (the client is strictly sequential), and, with a
+  :class:`~cancerpulse.lock.WikimediaLock`, for any other project's request to Wikimedia;
 - keeps a minimum interval between the starts of two requests when one is set;
 - backs off on HTTP 429 and 5xx, honoring ``Retry-After``;
 - sends ``maxlag`` to the MediaWiki Action API and waits when the servers are lagged;
@@ -21,9 +22,10 @@ seconds" when a 429 or 503 carries no Retry-After header.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +35,7 @@ from urllib.parse import urlsplit
 import requests
 
 from cancerpulse import __version__, durable
+from cancerpulse.lock import WikimediaLock, is_wikimedia_host
 
 CONTACT_URL = "https://github.com/obadaKraishan"
 LOG_FIELDS = ["time", "method", "host", "path", "status", "bytes"]
@@ -194,8 +197,11 @@ class WikimediaClient:
         min_interval: float = 0.0,
         monotonic: Callable[[], float] = time.monotonic,
         clock: Callable[[], str] = now_utc,
+        lock: WikimediaLock | None = None,
     ) -> None:
         self.log = log
+        self.lock = lock
+        self._holding = False
         self.budget = budget or Budget()
         self.session = session if session is not None else requests.Session()
         self.sleep = sleep
@@ -208,6 +214,19 @@ class WikimediaClient:
         self._last_start: float | None = None
         self.last_when = ""
         self.blocked: dict[str, int] = {}
+
+    @contextlib.contextmanager
+    def _turn(self, host: str, family: str) -> Iterator[None]:
+        """Hold the shared Wikimedia lock for one request (other hosts need no lock)."""
+        if self.lock is None or self._holding or not is_wikimedia_host(host):
+            yield
+            return
+        with self.lock.turn(family):
+            self._holding = True
+            try:
+                yield
+            finally:
+                self._holding = False
 
     def _headers(self, encoding: str = "gzip", accept: str | None = None) -> dict[str, str]:
         headers = {"User-Agent": user_agent(), "Accept-Encoding": encoding}
@@ -246,17 +265,20 @@ class WikimediaClient:
         for attempt in range(retries + 1):
             self.budget.check_call(family)
             self._pace()
-            when = self.clock()
-            self.last_when = when
             try:
-                resp = self.session.request(
-                    method,
-                    url,
-                    params=params,
-                    headers=self._headers(encoding, accept),
-                    timeout=self.timeout,
-                    stream=stream,
-                )
+                with self._turn(host, family):
+                    when = self.clock()
+                    self.last_when = when
+                    resp = self.session.request(
+                        method,
+                        url,
+                        params=params,
+                        headers=self._headers(encoding, accept),
+                        timeout=self.timeout,
+                        stream=stream,
+                    )
+                    if not stream:
+                        _ = resp.content  # read the body while the lock is held
             except (requests.ConnectionError, requests.Timeout) as exc:
                 # A network failure or a timeout: logged with status 0, then backed off.
                 self.log.append(method, url, 0, 0, when)
@@ -366,6 +388,11 @@ class WikimediaClient:
         if expected_size is not None:
             self.budget.check_bytes(expected_size)
         family = family_of(urlsplit(url).netloc, urlsplit(url).path)
+        # The lock is held for the whole stream: one download at a time.
+        with self._turn(urlsplit(url).netloc, family):
+            return self._download(url, dest, family)
+
+    def _download(self, url: str, dest: Path, family: str) -> int:
         resp = self._send("GET", url, None, stream=True)
         when = self.last_when  # the time the request was sent, after the pacing wait
         if resp.status_code != 200:

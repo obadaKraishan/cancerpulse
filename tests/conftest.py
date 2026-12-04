@@ -95,3 +95,9 @@ def make_client(tmp_path: Any) -> Callable[..., tuple[WikimediaClient, FakeSessi
         return client, session
 
     return make
+
+
+@pytest.fixture(autouse=True)
+def _private_lock_file(tmp_path: Any, monkeypatch: Any) -> None:
+    """Tests never touch the shared Wikimedia lock in the user's cache folder."""
+    monkeypatch.setenv("WIKIMEDIA_LOCK_FILE", str(tmp_path / "wikimedia.lock"))
