@@ -115,3 +115,15 @@ time,method,host,path,status,bytes
 2026-12-04T18:02:43.329Z,GET,www.wikidata.org,/w/api.php,200,479
 2026-12-04T18:02:48.425Z,GET,www.wikidata.org,/w/api.php,200,479
 2026-12-04T18:02:53.560Z,GET,www.wikidata.org,/w/api.php,200,479
+2026-12-04T18:08:28.734Z,GET,query.wikidata.org,/sparql,200,792
+2026-12-04T18:08:50.780Z,GET,query.wikidata.org,/sparql,200,2114755
+2026-12-04T18:08:53.065Z,GET,en.wikipedia.org,/w/api.php,200,4997
+2026-12-04T18:08:54.120Z,GET,en.wikipedia.org,/w/api.php,200,3299
+2026-12-04T18:08:54.203Z,GET,query.wikidata.org,/sparql,0,0
+2026-12-04T18:11:22.009Z,GET,query.wikidata.org,/sparql,200,4119323
+2026-12-04T18:11:23.762Z,GET,en.wikipedia.org,/w/api.php,200,4997
+2026-12-04T18:11:24.822Z,GET,en.wikipedia.org,/w/api.php,200,3299
+2026-12-04T18:11:25.874Z,GET,query.wikidata.org,/sparql,200,1235817
+2026-12-04T18:11:27.279Z,GET,query.wikidata.org,/sparql,200,114897
+2026-12-04T18:12:19.003Z,GET,en.wikipedia.org,/w/api.php,200,4997
+2026-12-04T18:12:20.063Z,GET,en.wikipedia.org,/w/api.php,200,3299
