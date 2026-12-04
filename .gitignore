@@ -10,6 +10,10 @@ docs/roadmap.md
 data/raw
 data/raw/
 data/interim/
+# data/build is a symlink to the external drive: tables, release packs and run progress, all
+# rebuilt from data/raw.
+data/build
+data/build/
 
 # Secrets
 *.env

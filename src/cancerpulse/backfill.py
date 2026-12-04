@@ -1,0 +1,357 @@
+"""The backfill: daily views of every series of a frozen topic set, and each Wikipedia's daily
+total views, from 2015-07-01 (the Analytics API's first day) to the last full day.
+
+- **Views:** one per-article call per series (``all-access``, agent ``user``), for the whole
+  span. The answer is written once, gzipped and read-only, to
+  ``data/raw/views/<start>_<end>/<project>/<qid>.json.gz``: file names carry ids, never titles
+  (the drive ignores case).
+- **Totals:** one aggregate call per Wikipedia (``all-access``, ``user``, daily) to
+  ``data/raw/totals/<start>_<end>/<agent>/<project>.json.gz``: the denominator.
+- **Resumable:** a series whose file exists is never fetched again, so a stopped run starts
+  where it stopped. A progress file (``progress.json`` next to the run's log) counts what is
+  done, what is left, the calls and bytes, and any failure.
+- **Reuse:** a series the pilot already fetched with the same title and span is copied from the
+  pilot's file (no request).
+
+Every call goes through :class:`~cancerpulse.client.WikimediaClient` (the shared lock, at least
+1.05 s between calls, back-off, the usage log, the session's caps), and the loop pauses in the
+Monday quiet window (:func:`cancerpulse.lock.wait_out_quiet_window`).
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from cancerpulse import durable, lock, pageviews
+from cancerpulse.client import CallCapReached, SourceBlocked, WikimediaClient, now_utc
+
+START = date(2015, 7, 1)
+ACCESS = "all-access"
+AGENT = "user"
+LATE_START_DAYS = 30
+PROGRESS_EVERY = 25
+
+Say = Callable[[str], None]
+
+
+def window(start: date, end: date) -> str:
+    return f"{start.isoformat()}_{end.isoformat()}"
+
+
+def views_path(raw: Path, start: date, end: date, project: str, qid: str) -> Path:
+    return raw / "views" / window(start, end) / project / f"{qid}.json.gz"
+
+
+def totals_path(raw: Path, start: date, end: date, project: str, agent: str = AGENT) -> Path:
+    return raw / "totals" / window(start, end) / agent / f"{project}.json.gz"
+
+
+def aggregate_url(project: str, start: date, end: date, agent: str = AGENT) -> str:
+    return (
+        f"{pageviews.API}/aggregate/{project}/{ACCESS}/{agent}/daily/"
+        f"{start:%Y%m%d}00/{end:%Y%m%d}00"
+    )
+
+
+def write_gz(path: Path, record: dict[str, Any]) -> int:
+    """Write one record once, gzipped and read-only, flushed to the drive; returns its size."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    tmp.unlink(missing_ok=True)  # a part left by a stopped run
+    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as fh:
+        json.dump(record, fh, ensure_ascii=False, separators=(",", ":"))
+    durable.publish(tmp, path, read_only=True)
+    return path.stat().st_size
+
+
+def read_gz(path: Path) -> dict[str, Any]:
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_record(path: Path) -> dict[str, Any]:
+    """A raw record, gzipped or plain (the pilot's files are plain JSON)."""
+    if path.suffix == ".gz":
+        return read_gz(path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def series_values(record: dict[str, Any]) -> dict[date, int]:
+    """Views per day in a per-article or aggregate answer (only the days the API listed)."""
+    out: dict[date, int] = {}
+    for item in (record.get("body") or {}).get("items", []):
+        stamp = item["timestamp"]
+        out[date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))] = int(item["views"])
+    return out
+
+
+@dataclass(frozen=True)
+class Series:
+    qid: str
+    project: str
+    title: str
+
+
+@dataclass
+class Progress:
+    """The run's progress, written atomically to ``path`` now and then and at the end."""
+
+    path: Path
+    window: str
+    planned: int
+    done: int = 0
+    fetched: int = 0
+    reused: int = 0
+    calls: int = 0
+    bytes_written: int = 0
+    statuses: Counter[str] = field(default_factory=Counter)
+    failures: list[dict[str, Any]] = field(default_factory=list)
+    stopped: str = ""
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "window": self.window,
+            "planned": self.planned,
+            "done": self.done,
+            "left": self.planned - self.done,
+            "fetched_this_run": self.fetched,
+            "reused_from_pilot": self.reused,
+            "calls_this_run": self.calls,
+            "bytes_written_this_run": self.bytes_written,
+            "statuses": dict(sorted(self.statuses.items())),
+            "failures": self.failures,
+            "stopped": self.stopped,
+            "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        tmp = self.path.with_name(self.path.name + ".part")
+        tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        tmp.replace(self.path)
+
+
+def pilot_record(pilot_root: Path | None, s: Series, start: date, end: date) -> dict | None:
+    """The pilot's answer for this series, when it has the same title and span."""
+    if pilot_root is None:
+        return None
+    path = pilot_root / "pageviews" / s.project / f"{s.qid}.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (data.get("title"), data.get("start"), data.get("end")) != (
+        s.title,
+        start.isoformat(),
+        end.isoformat(),
+    ):
+        return None
+    return data
+
+
+def fetch_one(
+    client: WikimediaClient,
+    raw: Path,
+    s: Series,
+    start: date,
+    end: date,
+    pilot_root: Path | None = None,
+) -> tuple[str, int, int]:
+    """Fetch one series once. Returns the outcome (``exists``, ``reused`` or the HTTP status),
+    the bytes written and the calls made."""
+    path = views_path(raw, start, end, s.project, s.qid)
+    if path.exists():
+        return "exists", 0, 0
+    old = pilot_record(pilot_root, s, start, end)
+    if old is not None:
+        record = {**old, "qid": s.qid, "agent": AGENT, "access": ACCESS,
+                  "copied_from": "pilot"}  # fmt: skip
+        return "reused", write_gz(path, record), 0
+    url = pageviews.per_article_url(s.project, s.title, start, end)
+    when = now_utc()
+    resp = client.get(url)
+    if resp.status_code not in (200, 404):
+        resp.raise_for_status()
+    body = resp.json() if resp.status_code == 200 else None
+    record = {
+        "project": s.project, "qid": s.qid, "title": s.title, "start": start.isoformat(),
+        "end": end.isoformat(), "agent": AGENT, "access": ACCESS, "status": resp.status_code,
+        "retrieved": client.last_when or when, "body": body,
+    }  # fmt: skip
+    return str(resp.status_code), write_gz(path, record), 1
+
+
+def run_views(
+    client: WikimediaClient,
+    raw: Path,
+    series: list[Series],
+    start: date,
+    end: date,
+    progress_path: Path,
+    pilot_root: Path | None = None,
+    say: Say = print,
+    pause: Callable[[], Any] = lock.wait_out_quiet_window,
+) -> Progress:
+    """Fetch every series not yet on disk. Stops cleanly on a block or a cap."""
+    progress = Progress(progress_path, window(start, end), len(series))
+    for i, s in enumerate(series, start=1):
+        pause()
+        try:
+            outcome, nbytes, calls = fetch_one(client, raw, s, start, end, pilot_root)
+        except (SourceBlocked, CallCapReached) as exc:
+            progress.stopped = f"{type(exc).__name__}: {exc}"
+            progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
+            progress.save()
+            say(f"stopped at {i - 1:,} of {len(series):,}: {exc}")
+            return progress
+        except Exception as exc:  # one bad answer must not stop the run
+            progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
+            say(f"{s.project} {s.qid}: {exc}")
+            continue
+        progress.done += 1
+        progress.calls += calls
+        progress.bytes_written += nbytes
+        progress.statuses[outcome] += 1
+        progress.fetched += outcome not in ("exists", "reused")
+        progress.reused += outcome == "reused"
+        if i % PROGRESS_EVERY == 0 or i == len(series):
+            progress.save()
+        if i % 500 == 0:
+            say(f"{i:,} of {len(series):,} ({progress.fetched:,} fetched this run)")
+    progress.save()
+    return progress
+
+
+def run_totals(
+    client: WikimediaClient,
+    raw: Path,
+    projects: Iterable[str],
+    start: date,
+    end: date,
+    agent: str = AGENT,
+    say: Say = print,
+    pause: Callable[[], Any] = lock.wait_out_quiet_window,
+) -> dict[str, int]:
+    """Each Wikipedia's daily total views for the span, once per Wikipedia."""
+    tally: Counter[str] = Counter()
+    for project in projects:
+        path = totals_path(raw, start, end, project, agent)
+        if path.exists():
+            tally["exists"] += 1
+            continue
+        pause()
+        resp = client.get(aggregate_url(project, start, end, agent))
+        if resp.status_code not in (200, 404):
+            resp.raise_for_status()
+        record = {
+            "project": project, "start": start.isoformat(), "end": end.isoformat(),
+            "agent": agent, "access": ACCESS, "status": resp.status_code,
+            "retrieved": client.last_when, "body": resp.json() if resp.status_code == 200 else None,
+        }  # fmt: skip
+        write_gz(path, record)
+        tally[str(resp.status_code)] += 1
+    say(f"totals ({agent}): {dict(tally)}")
+    return dict(tally)
+
+
+def check_record(record: dict[str, Any], start: date, end: date, agent: str = AGENT) -> list[str]:
+    """Problems in one answer: wrong fields, days outside the span, duplicate days."""
+    problems = []
+    if record.get("status") not in (200, 404):
+        problems.append(f"status {record.get('status')}")
+    items = (record.get("body") or {}).get("items", [])
+    seen = set()
+    for item in items:
+        if item.get("granularity") != "daily":
+            problems.append("granularity")
+        if item.get("agent") != agent:
+            problems.append("agent")
+        if item.get("access") != ACCESS:
+            problems.append("access")
+        stamp = item.get("timestamp", "")
+        try:
+            day = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
+        except (ValueError, TypeError):
+            problems.append("timestamp")
+            continue
+        if not start <= day <= end:
+            problems.append("outside the span")
+        if day in seen:
+            problems.append("duplicate day")
+        seen.add(day)
+        views = item.get("views")
+        if not isinstance(views, int) or views < 0:
+            problems.append("views")
+    return sorted(set(problems))
+
+
+def first_with_views(values: dict[date, int]) -> date | None:
+    days = [d for d, v in values.items() if v > 0]
+    return min(days) if days else None
+
+
+def check_views(raw: Path, series: list[Series], start: date, end: date) -> dict[str, Any]:
+    """Every series against its answer: present, status, fields, span, late starts (counts)."""
+    out: Counter[str] = Counter()
+    problems: list[dict[str, Any]] = []
+    late: list[dict[str, Any]] = []
+    last_day_counts: Counter[str] = Counter()
+    nbytes = 0
+    titles_differ = 0
+    for s in series:
+        path = views_path(raw, start, end, s.project, s.qid)
+        if not path.exists():
+            out["missing"] += 1
+            continue
+        nbytes += path.stat().st_size
+        record = read_gz(path)
+        if record.get("title") != s.title:
+            titles_differ += 1
+        out[f"status_{record.get('status')}"] += 1
+        found = check_record(record, start, end)
+        if found:
+            problems.append({"qid": s.qid, "project": s.project, "problems": found})
+        values = series_values(record)
+        first = first_with_views(values)
+        if values:
+            last_day_counts["ends_on_end_day" if max(values) == end else "ends_before"] += 1
+        if record.get("status") == 200 and (
+            first is None or first > start + timedelta(days=LATE_START_DAYS)
+        ):
+            late.append(
+                {"qid": s.qid, "project": s.project, "first_day": first.isoformat()
+                 if first else None, "views": sum(values.values())}
+            )  # fmt: skip
+    return {
+        "series": len(series),
+        "outcomes": dict(sorted(out.items())),
+        "with_problems": len(problems),
+        "problems": problems[:50],
+        "late_starts": len(late),
+        "late": late,
+        "last_day": dict(last_day_counts),
+        "raw_bytes_on_disk": nbytes,
+        "titles_differ": titles_differ,
+    }
+
+
+def check_totals(raw: Path, projects: list[str], start: date, end: date, agent: str = AGENT):
+    out: Counter[str] = Counter()
+    not_ending = []
+    for project in projects:
+        path = totals_path(raw, start, end, project, agent)
+        if not path.exists():
+            out["missing"] += 1
+            continue
+        record = read_gz(path)
+        out[f"status_{record.get('status')}"] += 1
+        if check_record(record, start, end, agent):
+            out["with_problems"] += 1
+        values = series_values(record)
+        if not values or max(values) != end:
+            not_ending.append(project)
+    return {"projects": len(projects), "outcomes": dict(out), "not_ending_on_end": not_ending}

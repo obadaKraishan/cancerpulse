@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, events, pilot, review, topics, wikidata
+from cancerpulse import __version__, backfill, events, pilot, review, topics, wikidata
 from cancerpulse.client import (
     DEFAULT_CAPS,
     DEFAULT_GROUP_CAPS,
@@ -28,7 +28,7 @@ from cancerpulse.client import (
     WikimediaClient,
     now_utc,
 )
-from cancerpulse.lock import WikimediaLock
+from cancerpulse.lock import WikimediaLock, in_quiet_window
 
 MIN_INTERVAL = 1.05  # seconds between request starts: at most about 57 requests a minute
 ENV_SINCE = "CANCERPULSE_SINCE"
@@ -203,6 +203,72 @@ def raw_dir(root: Path) -> Path:
     return raw
 
 
+def build_dir(root: Path) -> Path:
+    """``data/build``: derived files (tables, packs, progress), on the external drive."""
+    build = root / "data" / "build"
+    if not build.resolve().is_dir():
+        raise SystemExit(f"{build} does not lead to a folder: is the external drive mounted?")
+    return build
+
+
+def read_series_list(path: Path | str, code_selected: Path | str | None) -> list[backfill.Series]:
+    """Series from a ``qid,project,title`` file; with ``code_selected`` (a topics file), only the
+    items the ICD-code rule chose, without the doubtful ones."""
+    rows = review.read_series(path)
+    if code_selected:
+        keep = {
+            t.qid
+            for t in topics.read_topics(code_selected)
+            if t.selected_by != "seed_list" and t.qid not in review.DOUBTFUL
+        }
+        rows = [r for r in rows if r["qid"] in keep]
+    return [backfill.Series(r["qid"], r["project"], r["title"]) for r in rows]
+
+
+def cmd_backfill(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """``totals``, ``views`` (resumable) or ``check`` (no requests)."""
+    root = Path(args.root)
+    raw = raw_dir(root)
+    build = build_dir(root)
+    start, end = backfill.START, date.fromisoformat(args.end)
+    series = read_series_list(args.series, args.code_selected_only)
+    projects = sorted({s.project for s in series})
+    if args.projects_from:
+        projects = sorted(set(projects) | set(review.core_projects(args.projects_from, 1)))
+    out_dir = build / "backfill"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if args.step == "check":
+        views = backfill.check_views(raw, series, start, end)
+        totals = backfill.check_totals(raw, projects, start, end, args.agent)
+        result = {"views": {k: v for k, v in views.items() if k != "late"}, "totals": totals}
+        (out_dir / "check.json").write_text(json.dumps(result, indent=1) + "\n", "utf-8")
+        (out_dir / "late.json").write_text(json.dumps(views["late"]) + "\n", "utf-8")
+        say(json.dumps(result["views"]["outcomes"]))
+        say(
+            f"late starts {views['late_starts']:,}; with problems {views['with_problems']:,}; "
+            f"totals {totals['outcomes']}; not ending on {end}: {totals['not_ending_on_end']}"
+        )
+        return 0
+    if in_quiet_window():
+        say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
+        return 5
+    client = make_client(args, session)
+    if args.step == "totals":
+        backfill.run_totals(client, raw, projects, start, end, args.agent, say=say)
+    else:
+        pilot_root = raw / "pilot" if (raw / "pilot").is_dir() else None
+        progress = backfill.run_views(
+            client, raw, series, start, end, out_dir / "progress.json", pilot_root, say=say
+        )
+        say(
+            f"views: {progress.done:,} of {progress.planned:,} done; "
+            f"{progress.fetched:,} fetched, {progress.reused:,} reused this run; "
+            f"{len(progress.failures):,} failures {progress.stopped}"
+        )
+    say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    return 0
+
+
 def cmd_pilot(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Run one step of the pilot; every step can be run again and fetches only what is new."""
     root = Path(args.root)
@@ -290,6 +356,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sheet", default="data/interim/review/topic_review_v1.xlsx")
     p.add_argument("--version", type=int, default=1, help="the topic set's version")
     p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("backfill", help="daily views and totals from 2015-07-01 (resumable)")
+    p.add_argument("step", choices=["totals", "views", "check"])
+    p.add_argument("--series", default="data/topics/v1/series.csv")
+    p.add_argument("--code-selected-only", default=None, help="a topics.csv: ICD-chosen items only")
+    p.add_argument("--projects-from", default=None, help="a languages.csv: totals for all of them")
+    p.add_argument("--end", required=True, help="the last full day")
+    p.add_argument("--agent", default="user", choices=["user", "automated", "spider"])
+    p.set_defaults(func=cmd_backfill)
 
     p = sub.add_parser("pilot", help="one step of the pilot")
     p.add_argument(
