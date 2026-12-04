@@ -184,3 +184,20 @@ def test_read_record_reads_plain_and_gzip(tmp_path):
     assert backfill.read_record(plain) == {"a": 1}
     assert backfill.read_record(gz) == {"b": 2}
     assert backfill.series_values({"body": {"items": items([3])}}) == {date(2015, 7, 3): 5}
+
+
+def test_check_titles_flags_redirects_and_missing(make_client, tmp_path):
+    def handler(method, url, params, headers):
+        pages = [{"title": "A", "pageid": 1}, {"title": "B", "pageid": 2, "redirect": True},
+                 {"title": "C", "missing": True}]  # fmt: skip
+        return FakeResponse(200, {"query": {"normalized": [{"from": "a", "to": "A"}],
+                                            "pages": pages}})  # fmt: skip
+
+    client, session = make_client(handler)
+    series = [backfill.Series("Q1", "en.wikipedia", "a"), backfill.Series("Q2", "en.wikipedia", "B"),
+              backfill.Series("Q3", "en.wikipedia", "C")]  # fmt: skip
+    out = backfill.check_titles(client, tmp_path, series, date(2026, 12, 4), say=lambda m: None)
+    assert out["titles"] == {"article": 1, "redirect": 1, "missing": 1}
+    assert [o["qid"] for o in out["not_articles"]] == ["Q2", "Q3"]
+    again = backfill.check_titles(client, tmp_path, series, date(2026, 12, 4), say=lambda m: None)
+    assert again == out and len(session.calls) == 1

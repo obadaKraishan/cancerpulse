@@ -274,7 +274,10 @@ def cmd_backfill(args: argparse.Namespace, say: Say, session: Any = None) -> int
         say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
         return 5
     client = make_client(args, session)
-    if args.step == "totals":
+    if args.step == "titles":
+        result = backfill.check_titles(client, raw, series, datetime.now(timezone.utc).date(), say)
+        (out_dir / "titles.json").write_text(json.dumps(result, indent=1) + "\n", "utf-8")
+    elif args.step == "totals":
         backfill.run_totals(client, raw, projects, start, end, args.agent, say=say)
     else:
         pilot_root = raw / "pilot" if (raw / "pilot").is_dir() else None
@@ -662,7 +665,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_review)
 
     p = sub.add_parser("backfill", help="daily views and totals from 2015-07-01 (resumable)")
-    p.add_argument("step", choices=["totals", "views", "check"])
+    p.add_argument("step", choices=["totals", "views", "titles", "check"])
     p.add_argument("--series", default="data/topics/v1/series.csv")
     p.add_argument("--code-selected-only", default=None, help="a topics.csv: ICD-chosen items only")
     p.add_argument("--projects-from", default=None, help="a languages.csv: totals for all of them")

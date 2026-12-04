@@ -410,3 +410,48 @@ def check_totals(raw: Path, projects: list[str], start: date, end: date, agent: 
         if not values or max(values) != end:
             not_ending.append(project)
     return {"projects": len(projects), "outcomes": dict(out), "not_ending_on_end": not_ending}
+
+
+def check_titles(
+    client: WikimediaClient,
+    raw: Path,
+    series: list[Series],
+    day: date,
+    say: Say = print,
+) -> dict[str, Any]:
+    """Is each title still an article? One ``prop=info`` call per 50 titles per Wikipedia,
+    redirects not followed; the answers are written once per Wikipedia, by name."""
+    from cancerpulse.wikidata import api_for_project
+
+    by_project: dict[str, list[Series]] = {}
+    for s in series:
+        by_project.setdefault(s.project, []).append(s)
+    tally: Counter[str] = Counter()
+    odd: list[dict[str, str]] = []
+    for project, items in sorted(by_project.items()):
+        path = raw / "titles" / day.isoformat() / f"{project}.json.gz"
+        if path.exists():
+            pages = read_gz(path)["pages"]
+        else:
+            pages = {}
+            titles = sorted({s.title for s in items})
+            for i in range(0, len(titles), 50):
+                data = client.action_api(
+                    api_for_project(project),
+                    {"action": "query", "prop": "info", "titles": "|".join(titles[i : i + 50])},
+                )
+                query = data.get("query", {})
+                norm = {n["from"]: n["to"] for n in query.get("normalized", [])}
+                got = {p["title"]: p for p in query.get("pages", [])}
+                for t in titles[i : i + 50]:
+                    p = got.get(norm.get(t, t), {})
+                    pages[t] = ("missing" if p.get("missing") or p.get("invalid")
+                                else "redirect" if p.get("redirect") else "article")  # fmt: skip
+            write_gz(path, {"project": project, "day": day.isoformat(), "pages": pages})
+        for s in items:
+            state = pages.get(s.title, "missing")
+            tally[state] += 1
+            if state != "article":
+                odd.append({"qid": s.qid, "project": s.project, "state": state})
+    say(f"titles: {dict(tally)}")
+    return {"titles": dict(tally), "not_articles": odd}
