@@ -1,0 +1,23 @@
+# DRAFT: nothing has been released yet. The version, date and DOI are filled in at release.
+cff-version: 1.2.0
+message: "If you use CancerPulse, please cite it as below."
+type: software
+title: "CancerPulse: daily public attention to cancers, screening tests and treatments on Wikipedia"
+abstract: >-
+  CancerPulse measures daily attention to cancers, screening tests and treatments on Wikipedia,
+  by language and, where Wikimedia's privacy-protected country data allow, by country, beside a
+  calendar of awareness months, guideline changes and drug approvals. Page views count reading,
+  not illness. Not medical advice.
+authors:
+  - family-names: Kraishan
+    given-names: Obada
+    affiliation: "College of Media and Communication, Texas Tech University"
+    orcid: "https://orcid.org/0009-0007-7180-8620"
+license: Apache-2.0
+repository-code: "https://github.com/obadaKraishan/cancerpulse"
+keywords:
+  - cancer
+  - Wikipedia
+  - page views
+  - public attention
+  - health communication
