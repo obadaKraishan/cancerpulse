@@ -16,7 +16,17 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cancerpulse import __version__, backfill, events, pilot, review, shift, topics, wikidata
+from cancerpulse import (
+    __version__,
+    backfill,
+    country,
+    events,
+    pilot,
+    review,
+    shift,
+    topics,
+    wikidata,
+)
 from cancerpulse.client import (
     DEFAULT_CAPS,
     DEFAULT_GROUP_CAPS,
@@ -311,6 +321,53 @@ def cmd_shift(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def country_sources(root: Path) -> list[Path]:
+    """Where daily country files are read: ``data/external/country_project_page`` (a read-only
+    link to another project's copies), then this project's own ``data/raw/dp/``."""
+    return [
+        root / "data" / "external" / "country_project_page",
+        root / "data" / "raw" / "dp" / "country_project_page",
+    ]
+
+
+def set_qids(root: Path) -> set[str]:
+    """Every Wikidata id the topic set could hold (the first build, prevention, exclusions)."""
+    qids = {r["qid"] for r in review.read_series(root / "data/interim/topics/titles.csv")}
+    prev = root / "data" / "interim" / "topics" / "wdqs_prevention.json"
+    if prev.exists():
+        qids |= {r["item"] for r in json.loads(prev.read_text(encoding="utf-8"))}
+    qids |= set(topics.read_exclusions(root / "data" / "topics" / "exclude.csv"))
+    v1 = root / "data" / "topics" / "v1" / "series.csv"
+    if v1.exists():
+        qids |= {r["qid"] for r in review.read_series(v1)}
+    return qids
+
+
+def cmd_country(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """``extract`` the topic set's rows from the daily country files (no requests), or report
+    their ``coverage`` for a series list."""
+    root = Path(args.root)
+    out_dir = build_dir(root) / "country" / "days"
+    sources = country_sources(root)
+    if args.step == "extract":
+        days = sorted(
+            date.fromisoformat(p.stem) for s in sources if s.is_dir() for p in s.glob("*.tsv")
+        )
+        last = date.fromisoformat(args.last) if args.last else days[-1]
+        tally = country.extract(sources, set_qids(root), country.FIRST_DAY, last, out_dir, say)
+        say(f"country extract to {last}: {tally}")
+        return 0
+    series = review.read_series(args.series)
+    pairs = {(r["qid"], r["project"]) for r in series}
+    kinds = {t.qid: t.kind for t in topics.read_topics(args.topics)}
+    table = country.load(out_dir, pairs)
+    result = country.coverage(table, pairs, kinds, country.day_stats(out_dir))
+    out = build_dir(root) / "country" / f"coverage_{Path(args.series).parent.name}.json"
+    out.write_text(json.dumps(result, indent=1, default=str) + "\n", encoding="utf-8")
+    say(json.dumps({k: v for k, v in result.items() if not k.startswith("rows_by")}, default=str))
+    return 0
+
+
 def cmd_pilot(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Run one step of the pilot; every step can be run again and fetches only what is new."""
     root = Path(args.root)
@@ -414,6 +471,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--languages", default="data/topics/languages.csv")
     p.add_argument("--series", default=None, help="also sum these series per Wikipedia")
     p.set_defaults(func=cmd_shift)
+
+    p = sub.add_parser("country", help="the thin country table (no requests)")
+    p.add_argument("step", choices=["extract", "coverage"])
+    p.add_argument("--last", default=None, help="the last day to extract (default: newest file)")
+    p.add_argument("--series", default="data/topics/v1/series.csv")
+    p.add_argument("--topics", default="data/topics/v1/topics.csv")
+    p.set_defaults(func=cmd_country)
 
     p = sub.add_parser("pilot", help="one step of the pilot")
     p.add_argument(

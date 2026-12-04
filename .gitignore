@@ -14,6 +14,8 @@ data/interim/
 # rebuilt from data/raw.
 data/build
 data/build/
+# data/external holds read-only links to files another project keeps (never written).
+data/external/
 
 # Secrets
 *.env
