@@ -32,7 +32,7 @@ def world(tmp_path, monkeypatch):
     (topic_dir / "topics.csv").write_text(
         "qid,kind,label_en,en_title,icd10,icd10cm,icd11,wikipedias,few_wikipedias,selected_by,"
         "provenance,model\n"
-        "Q1,cancer,breast cancer,Breast cancer,C50,,,2,1,icd10_c,human_written,\n"
+        "Q1,cancer,breast cancer,Breast cancer,C50,,,2,1,icd10_c,rule_selected,\n"
         "Q2,screening,mammography,Mammography,,,,1,1,seed_list,llm_drafted_human_validated,m\n"
     )
     (topic_dir / "series.csv").write_text(
@@ -154,7 +154,7 @@ def test_row_models_refuse_bad_rows():
         schema.LanguageDay(date=END, qid="Q1", project="en.wikipedia", views=-1, extra=1)
     with pytest.raises(ValidationError):
         schema.TopicRow(qid="Q1", kind="cancer", wikipedias=9, few_wikipedias=True,
-                        selected_by="icd10_c", provenance="human_written")  # fmt: skip
+                        selected_by="icd10_c", provenance="rule_selected")  # fmt: skip
     ok = schema.to_model("calendar", {"event_id": "a", "kind": "approval", "name": "abc",
                                       "start": END, "end": None, "country": "US", "body": "b",
                                       "source_url": "https://x", "source_date": None,

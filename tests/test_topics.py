@@ -97,7 +97,7 @@ def test_read_seed_refuses_unknown_kinds(tmp_path):
 def test_topics_round_trip_and_language_counts(tmp_path):
     rows = [
         Topic(qid="Q1", kind="cancer", label_en="a", en_title="A", icd10=("C50", "C50.9"),
-              wikipedias=2, selected_by="icd10_c", provenance="human_written"),
+              wikipedias=2, selected_by="icd10_c", provenance="rule_selected"),
         Topic(qid="Q2", kind="drug", en_title="B", wikipedias=1, selected_by="seed_list",
               provenance="llm_generated_unreviewed", model=MODEL),
     ]  # fmt: skip
@@ -158,7 +158,7 @@ def test_build_writes_the_topic_set(make_client, tmp_path):
 def test_records_refuse_unknown_fields_and_need_the_model_for_llm_rows():
     with pytest.raises(ValidationError):
         Topic(qid="Q1", kind="cancer", wikipedias=1, selected_by="icd10_c",
-              provenance="human_written", colour="red")  # fmt: skip
+              provenance="rule_selected", colour="red")  # fmt: skip
     with pytest.raises(ValidationError, match="name the model"):
         Topic(qid="Q1", kind="drug", wikipedias=1, selected_by="seed_list",
               provenance="llm_generated_unreviewed")  # fmt: skip
@@ -167,7 +167,13 @@ def test_records_refuse_unknown_fields_and_need_the_model_for_llm_rows():
               provenance="human_written", model=MODEL)  # fmt: skip
     with pytest.raises(ValidationError):
         Topic(qid="X1", kind="cancer", wikipedias=1, selected_by="icd10_c",
+              provenance="rule_selected")  # fmt: skip
+    with pytest.raises(ValidationError, match="rule_selected"):
+        Topic(qid="Q1", kind="cancer", wikipedias=1, selected_by="icd10_c",
               provenance="human_written")  # fmt: skip
+    with pytest.raises(ValidationError, match="rule_selected"):
+        Topic(qid="Q1", kind="drug", wikipedias=1, selected_by="seed_list",
+              provenance="rule_selected")  # fmt: skip
 
 
 def test_calendar_event_rules():
@@ -195,3 +201,15 @@ def test_public_figure_rows_only_for_self_disclosed_adults():
         PublicFigureDiagnosis(**{**base, "adult_when_made_public": False})
     with pytest.raises(ValidationError):
         PublicFigureDiagnosis(**{**base, "article_url": "https://en.wikipedia.org/wiki/X"})
+
+
+def test_topic_set_v1_labels_rule_rows_and_keeps_the_set():
+    from collections import Counter
+    from pathlib import Path
+
+    rows = topics.read_topics(Path(__file__).parents[1] / "data" / "topics" / "v1" / "topics.csv")
+    assert len(rows) == 398 and len({t.qid for t in rows}) == 398
+    assert Counter(t.provenance for t in rows) == {
+        "rule_selected": 359, "llm_drafted_human_validated": 39,
+    }  # fmt: skip
+    assert all((t.selected_by != "seed_list") == (t.provenance == "rule_selected") for t in rows)

@@ -53,6 +53,11 @@ All notable changes to CancerPulse are listed here. The format follows
   `calendar-sample`.
 
 ### Changed
+- Provenance: the 359 topics the ICD-code rule chose are labeled `rule_selected` (selected by a
+  fixed rule from Wikidata's human-edited items; no language model chose them) instead of
+  `human_written`, in `data/topics/v1/topics.csv`, its `review_counts.json` and the first build's
+  `data/topics/topics.csv`. The set itself does not change; the 39 reviewed seed rows stay
+  `llm_drafted_human_validated`.
 - Documents: the schema, the method, the topic set, the calendar and the sources describe the
   first version; the unverified sentence on the country files' license is dropped (the dumps
   license page covers them); the README says the data will be CC0 1.0 and that no people are

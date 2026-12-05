@@ -11,15 +11,15 @@ from cancerpulse.models import Topic
 
 TOPICS = [
     Topic(qid="Q12078", kind="cancer", label_en="cancer", en_title="Cancer", wikipedias=1,
-          selected_by="icd10_c", provenance="human_written"),
+          selected_by="icd10_c", provenance="rule_selected"),
     Topic(qid="Q128581", kind="cancer", label_en="breast cancer", en_title="Breast cancer",
-          wikipedias=1, selected_by="icd10_c", provenance="human_written"),
+          wikipedias=1, selected_by="icd10_c", provenance="rule_selected"),
     Topic(qid="Q5", kind="screening", label_en="x", en_title="Breast cancer screening",
           wikipedias=1, selected_by="seed_list", provenance="llm_drafted_human_validated",
           model="m"),
     Topic(qid="Q7", kind="cancer", label_en="neuroendocrine tumor",
           en_title="Neuroendocrine tumor", wikipedias=1, selected_by="icd10_c",
-          provenance="human_written"),
+          provenance="rule_selected"),
 ]  # fmt: skip
 NAMES = cb.topic_names(TOPICS)
 

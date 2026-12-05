@@ -18,7 +18,7 @@
  "few_wikipedias": 148,
  "exclusions": 8,
  "provenance": {
-  "human_written": 359,
+  "rule_selected": 359,
   "llm_drafted_human_validated": 39
  },
  "core_wikipedias": [

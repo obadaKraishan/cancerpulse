@@ -173,7 +173,7 @@ def cancer_topics(
                     if item["icd10cm"]
                     else "icd11_malignant"
                 ),
-                provenance="human_written",
+                provenance="rule_selected",
             )
         )
     return out

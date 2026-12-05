@@ -70,10 +70,13 @@ FIELDS: list[tuple[str, str, str, str]] = [
      "1 or 0; true or false in Parquet"),
     ("topics", "selected_by", "The rule that chose the item.",
      "icd10_c, icd10cm_c, icd11_malignant, seed_list"),
-    ("topics", "provenance", "Who wrote the row.",
-     "human_written, llm_drafted_human_edited, llm_drafted_human_validated"),
+    ("topics", "provenance",
+     "How the row was chosen: rule_selected (selected by a fixed rule from Wikidata's "
+     "human-edited items; no language model chose them) or llm_drafted_human_validated (a "
+     "language model drafted the row from the seed list and a person checked it).",
+     "rule_selected, llm_drafted_human_validated, llm_drafted_human_edited"),
     ("topics", "model", "The language model that drafted the row, with its license.",
-     "text, empty for human_written rows"),
+     "text, empty for rule_selected rows"),
     ("series", "qid", "The topic.", _Q),
     ("series", "project", "The Wikipedia.", _P),
     ("series", "title", "The article's title when its views were read.", "text"),

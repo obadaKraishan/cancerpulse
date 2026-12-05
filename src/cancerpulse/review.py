@@ -12,8 +12,9 @@
    Wikipedia, with the article's title), ``exclude.csv`` and ``review_counts.json``.
 
 Provenance after the review: rows the maintainer kept become ``llm_drafted_human_validated``;
-rows he changed become ``llm_drafted_human_edited``; rows found by the ICD-code rule stay
-``human_written`` (their content is Wikidata's).
+rows he changed become ``llm_drafted_human_edited``; rows found by the ICD-code rule are
+``rule_selected`` (selected by a fixed rule from Wikidata's human-edited items; no language
+model chose them).
 
 An edit is written ``kind=<kind>`` (for example ``kind=prevention``) and, or, ``title=<English
 title>``; anything else stops :func:`apply` so that it can be handled by hand.
@@ -400,7 +401,7 @@ def freeze(
             wikipedias=len(item["titles"]),
             selected_by="seed_list" if kind != "cancer" else "icd10_c" if item.get("icd10")
             else "icd10cm_c" if item.get("icd10cm") else "icd11_malignant",
-            provenance="human_written" if kind == "cancer" else "llm_drafted_human_edited",
+            provenance="rule_selected" if kind == "cancer" else "llm_drafted_human_edited",
             model=None if kind == "cancer" else SEED_MODEL,
         )  # fmt: skip
         add(t, item["titles"])

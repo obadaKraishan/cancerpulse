@@ -3,8 +3,9 @@ figures' announced diagnoses.
 
 All models are frozen and refuse unknown fields. Every record carries ``provenance``: who wrote
 it. Rows copied from a source by code carry ``human_written`` (the source's people wrote them);
-rows a language model proposed carry ``llm_generated_unreviewed`` until a person checks them,
-with the model's name.
+topics chosen by the fixed ICD-code rule carry ``rule_selected`` (selected by a fixed rule from
+Wikidata's human-edited items; no language model chose them); rows a language model proposed
+carry ``llm_generated_unreviewed`` until a person checks them, with the model's name.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 Provenance = Literal[
     "human_written",
+    "rule_selected",
     "llm_drafted_human_edited",
     "llm_drafted_human_validated",
     "llm_generated_unreviewed",
@@ -36,8 +38,8 @@ class Record(BaseModel):
     def _model_named_for_llm_rows(self) -> Record:
         if self.provenance in LLM_PROVENANCE and not self.model:
             raise ValueError("a row a language model touched must name the model")
-        if self.provenance == "human_written" and self.model:
-            raise ValueError("a human-written row names no model")
+        if self.provenance in ("human_written", "rule_selected") and self.model:
+            raise ValueError("a human-written or rule-selected row names no model")
         return self
 
 
@@ -53,6 +55,12 @@ class Topic(Record):
     icd11: tuple[str, ...] = ()
     wikipedias: int = Field(ge=0, description="Wikipedia language editions with an article")
     selected_by: Literal["icd10_c", "icd10cm_c", "icd11_malignant", "seed_list"]
+
+    @model_validator(mode="after")
+    def _rule_rows_are_rule_selected(self) -> Topic:
+        if (self.selected_by != "seed_list") != (self.provenance == "rule_selected"):
+            raise ValueError("rows the ICD-code rule chose, and only they, are rule_selected")
+        return self
 
 
 class CalendarEvent(Record):

@@ -22,7 +22,7 @@ def topic(qid, kind="cancer", seed=False, **kw):
         qid=qid, kind=kind, label_en=kw.pop("label", qid), en_title=kw.pop("title", qid),
         wikipedias=kw.pop("wikipedias", 2),
         selected_by="seed_list" if seed else "icd10_c",
-        provenance="llm_generated_unreviewed" if seed else "human_written",
+        provenance="llm_generated_unreviewed" if seed else "rule_selected",
         model=SEED_MODEL if seed else None, **kw,
     )  # fmt: skip
 
@@ -90,7 +90,7 @@ def test_freeze_applies_keep_drop_and_edit(build):
     frozen = review.freeze(answers, topics, titles, exclusions, prevention, ptitles, ITEMS)
     by = {t.qid: t for t in frozen.topics}
     assert set(by) == {"Q10", "Q11", "Q12", "Q900189", "Q2643555"}
-    assert by["Q10"].provenance == "human_written"
+    assert by["Q10"].provenance == "rule_selected"
     assert by["Q11"].provenance == "llm_drafted_human_validated"
     assert (by["Q12"].kind, by["Q12"].provenance) == ("prevention", "llm_drafted_human_edited")
     assert by["Q2643555"].kind == "prevention" and by["Q2643555"].icd10cm == ()
