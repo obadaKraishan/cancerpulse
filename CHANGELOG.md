@@ -31,6 +31,23 @@ All notable changes to CancerPulse are listed here. The format follows
 - The weekly update (`cancerpulse update`) and a description of the weekly job
   (`docs/automation.md`); the job is not switched on.
 
+### Added (the fixes before release)
+- `series.rename_check` gives each series' rename finding (`renamed`, `no_rename_found`,
+  `new_page`, `not_checked`, `not_late`); every late series of the 23 core Wikipedias is checked
+  (1,240), and 173 old titles of 163 renamed series are joined.
+- `totals_daily.views_automated`: the views the API classes as automated, for the core
+  Wikipedias from 2020-04-29; the weekly update fetches them too.
+- `data/known_gaps.csv` lists the days a source lists no row; `validate` checks that every day of
+  every series has its Wikipedia's total, except those days.
+- `known_breaks.csv`: the days Wikimedia changed its bot detection (2025-03-15, 2026-06-20,
+  2026-10-26), with Wikimedia's sources and the step in each core Wikipedia's totals and topic
+  series.
+- The start-here files hold one row per topic and month (English views, views in all Wikipedias,
+  English Wikipedia's monthly total), with a sheet that explains each column.
+- The covers, drawn from the tables (`cancerpulse cover`), and the Kaggle folder
+  (`cancerpulse release kaggle`).
+- A test that breaks each rule of `validate` and of `release check`.
+
 ### Added (earlier)
 - A logged, polite HTTP client ported from NewsAttention (one request at a time, the project's
   User-Agent, back-off on 429 and 5xx from 5 s, `maxlag=5`, a stop on 403, caps on calls and
@@ -53,6 +70,12 @@ All notable changes to CancerPulse are listed here. The format follows
   `calendar-sample`.
 
 ### Changed
+- The pack's layout: Parquet is the main format; the daily tables' CSV copies are gzipped, one
+  file a year, with no time in the gzip header, and a file whose rows did not change is carried
+  over from the previous pack byte for byte. Kaggle gets one plain CSV per table.
+- Series in Abstract Wikipedia (not a language edition) are left out of the release.
+- The weekly job delivers a draft pull request with its own pull-request token; it needs no
+  approval file.
 - Provenance: the 359 topics the ICD-code rule chose are labeled `rule_selected` (selected by a
   fixed rule from Wikidata's human-edited items; no language model chose them) instead of
   `human_written`, in `data/topics/v1/topics.csv`, its `review_counts.json` and the first build's

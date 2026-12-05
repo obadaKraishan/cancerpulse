@@ -1,43 +1,49 @@
 # Automation
 
-**Built and run once as a dry run; not switched on.** The weekly job is switched on only after
-the first release is approved.
+**Built and dry-run; switched on only with the maintainer's yes.** The weekly job runs on the
+maintainer's computer (launchd), not on a hosted runner.
 
 ## When
-Once a week, on **Tuesdays at 10:17** (US Central time), started by the maintainer's computer
-(launchd). Tuesday keeps it away from another project's weekly job, which calls the same
-Analytics API on Mondays and fetches the country files this project then reads. A week the
-computer missed is caught up by the next run: the update starts where the stored days stop.
+Once a week, on **Tuesdays at 10:17** (US Central time). Tuesday keeps it away from another
+project's weekly job, which calls the same Analytics API on Mondays and fetches the country
+files this project then reads. A start the computer missed while asleep runs when it wakes; a
+week it missed altogether is caught up by the next run, because the update starts where the
+stored days stop.
 
 ## The steps
-1. **Checks:** the data drive is mounted; no other run is going on; no Anthropic API key is set in
-   the job's environment; the repository is on `main` with no uncommitted change; at least 5 GiB
-   free on the drive. Every Wikimedia request takes the shared lock (one request at a time across
-   the maintainer's projects), and the update refuses to start on Mondays from 10:30 to 13:00
-   Central.
-2. **The versions:** the newest pack is the previous version; the next one raises the patch
-   number (0.1.1, 0.1.2 …).
-3. **`cancerpulse update --through <yesterday>`:** one new window of days for every series (one
-   per-article call each, about 6,300) and every Wikipedia's total (about 230 calls), at least
-   1.05 s apart: about two hours. A topic added at a review is fetched over the whole span.
-4. **`cancerpulse country extract`:** the new days of the country files, read in place (no
-   requests). A day still missing after the other project's Monday job is listed in the summary;
-   it is fetched only when absent there.
-5. **`cancerpulse tables`** and **`cancerpulse validate`**.
-6. **`cancerpulse release build`**, which also runs **`release check`** (every rule of the
-   release, and the raw files' names).
-7. **The summary**, in counts only: requests and bytes, the pack's files and size.
-8. **Delivery:** only when switched on, with the approval file present and the job's own token
-   (it may open pull requests on the dataset, nothing else): a **draft** pull request on the
-   dataset with the new pack. The maintainer reviews and merges it; the merge is the release.
+1. **Checks:** the data drive is mounted with the raw answers on it; no other run is going on;
+   the shared Wikimedia lock comes free within 60 seconds (another client holds it only for one
+   request at a time); at least 5 GiB free on the computer; the repository is on `main` with no
+   uncommitted change; no Anthropic API key in the job's environment.
+2. **Delivery on:** the job's own Hugging Face token, a fine-grained token that can read the
+   dataset and open pull requests on it and nothing else, is read by name into the job's process
+   and checked with a read-only call first. No pull request may be open on the dataset.
+3. **The versions:** the version on the dataset's `main` (read signed out) is the previous one,
+   and its pack on the drive must match `main` by hash; the next one raises the patch number
+   (0.1.1, 0.1.2 …). Weekly versions are not tagged and get no archive or Kaggle version.
+4. **Under `caffeinate -i`:** `cancerpulse update --through <yesterday>` (one per-article call per
+   series, about 5,900; every Wikipedia's total, about 210; the core Wikipedias' automated totals,
+   23; at least 1.05 s apart, about two hours; caps of 7,000 Analytics calls, no Action API call
+   and 1 GB), `cancerpulse country extract` (the new days of the country files, read in place),
+   then `cancerpulse tables` (the previous tables are kept aside) and `cancerpulse validate`.
+5. **`cancerpulse release build --previous <pack>`:** files whose rows did not change are copied
+   from the previous pack byte for byte, so only the current year's files change; then
+   `release check`.
+6. **The summary**, in counts only: requests, statuses and bytes; files, rows and files carried
+   over.
+7. **Delivery:** a **draft** pull request on the dataset with the files new or changed against
+   `main`, then a check, signed out, that the pull request holds the pack by hash. The
+   maintainer reads the counts and "checks: all passed" in its description, publishes it and
+   merges it; the merge is the release.
 
-A failed step stops the run, sends nothing and leaves a notice on the computer and the log.
+A failed step delivers nothing and leaves one notice (an issue on the repository, or a
+notification on the computer) and the log; it never retries.
 
 ## The dry run
 `CANCERPULSE_DRY_RUN=1` sends no request at all: `update` only says what it would fetch, the
-tables and the pack are rebuilt from what is stored, the checks run, and the pull request it
-would open is written to the log.
+tables as they are are validated, a pack is built with carry-over and checked, and nothing is
+delivered.
 
 ## Costs
-None in money: the job runs on the maintainer's computer and storage on the dataset hosts is
+None in money: the job runs on the maintainer's computer, and storage on the dataset hosts is
 free at this size.

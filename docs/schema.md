@@ -1,11 +1,20 @@
 # Schema
 
-**Draft for release 0.1.0 (not released).** Six tables, each as Parquet (`data/`) and CSV
-(`csv/`) with the same columns; `views_language_daily` is split by year. Dates are UTC days
-(`YYYY-MM-DD`). Wikidata ids (`Q…`) are the topic keys; `project` is a Wikipedia in
+**Release 0.1.0.** Six tables. Parquet (`data/`) is the main format; `views_language_daily`
+is one Parquet file a year. CSV copies have the same columns: on Hugging Face the three daily
+tables are gzipped, one file a year (`csv/<table>/<table>-<year>.csv.gz`), and `topics`, `series`
+and `calendar` are plain (`csv/<table>.csv`); on Kaggle each table is one plain CSV file. Dates
+are UTC days (`YYYY-MM-DD`). Wikidata ids (`Q…`) are the topic keys; `project` is a Wikipedia in
 Wikimedia's form (`en.wikipedia`); `country` is an ISO 3166-1 alpha-2 code. In CSV, booleans are
-`1` or `0` and lists are `|`-separated. `fields.csv` in the pack lists every column with its type,
-meaning, allowed values and license; the row models are in `src/cancerpulse/schema.py`.
+`1` or `0`, lists are `|`-separated and an empty cell has no value. `fields.csv` in the pack lists
+every column with its type, meaning, allowed values and license; the row models are in
+`src/cancerpulse/schema.py`.
+
+Beside the tables, the pack holds `00_start_here.csv` (one row per topic and month, with its
+views in English Wikipedia and in all Wikipedias together and English Wikipedia's monthly total;
+an empty cell means no series row that month), the same rows in `00_start_here.xlsx`, and
+`known_breaks.csv` (the days Wikimedia changed its bot detection, with the step in each core
+Wikipedia's totals and topic series).
 
 **Not medical information.** Every table counts how often Wikipedia articles were read. None of
 them says anything about anyone's health, and none holds people.
@@ -22,7 +31,7 @@ Key: `qid`. One row per Wikidata item of the frozen topic set (`data/topics/v1/t
 | `wikipedias` | integer | Wikipedias with an article on the item in this release |
 | `few_wikipedias` | boolean | fewer than 5 Wikipedias: kept and flagged |
 | `selected_by` | `icd10_c` / `icd10cm_c` / `icd11_malignant` / `seed_list` | the rule that chose it |
-| `provenance`, `model` | | who wrote the row; the model's name for model-drafted rows |
+| `provenance`, `model` | | `rule_selected` (selected by a fixed rule from Wikidata's human-edited items; no language model chose them) or `llm_drafted_human_validated` (a model drafted the seed row and a person checked it, with the model's name) |
 
 ## `series`: one article in one Wikipedia
 Key: (`qid`, `project`).
@@ -35,7 +44,8 @@ Key: (`qid`, `project`).
 | `first_day`, `last_day` | date | the series' rows run from its first day with views to the span's last day |
 | `rows`, `total_views` | integer | days in the series and their sum |
 | `late_start` | boolean | first day with views after 2015-07-31 |
-| `rename_checked`, `renamed`, `old_titles` | | whether the move log was read; a move into this title inside the span; the old titles joined |
+| `rename_check` | `renamed` / `no_rename_found` / `new_page` / `not_checked` / `not_late` | what the move log showed for a series that starts late (`not_late`: starts by 2015-07-31, nothing to check; `not_checked`: late, outside the core Wikipedias) |
+| `old_titles` | `\|`-separated | the old titles whose views are joined (a renamed series only) |
 
 ## `views_language_daily`: daily views by topic and language
 Key: (`qid`, `project`, `date`). Source: the Wikimedia Analytics API, per article, daily,
@@ -46,19 +56,25 @@ views (before the move they were the article's; after it, readers reach the arti
 
 ## `totals_daily`: each Wikipedia's daily views
 Key: (`project`, `date`). Source: the Analytics API's aggregate per Wikipedia, `all-access`,
-agent `user`. The denominator: a topic's share of a Wikipedia's reading.
+agent `user` (`views`), and agent `automated` for the 23 core Wikipedias from 2020-04-29
+(`views_automated`, empty otherwise). The denominator: a topic's share of a Wikipedia's reading.
+Every day of every series has its Wikipedia's total, except the days listed in
+`data/known_gaps.csv`, where the API lists none (14 small Wikipedias on 2021-10-17): no row, never
+a zero.
 
 ## `views_country_daily`: the thin country table
-Key: (`qid`, `project`, `country`, `date`). Source: Wikimedia's differentially private
+Key: (`qid`, `project`, `country`, `date`, `page_id`). Source: Wikimedia's differentially private
 `country_project_page` files, from 2023-02-06. **Noisy counts, used exactly as published.**
 
 | Column | Type | Meaning |
 |---|---|---|
+| `page_id` | integer | the page the file counts (from 2026-07-24 a few English items appear under two pages on one day; both rows are kept) |
 | `views_dp` | integer ≥ 90 | the published noisy count |
 | `release_threshold` | 90 | the lowest release threshold (550 and 1,000 apply to medium and higher-risk countries) |
 
 **A missing row is not a zero.** A page appears for a country and day only when its noisy count
-passed the release threshold: **90 views** for lower-risk countries. Rows are never filled in,
+passed the release threshold: **90 views** for lower-risk countries (Wikimedia's README says
+more than 90; the files hold counts of 90 or more, and 2,017 rows are exactly 90). Rows are never filled in,
 the noise is never removed, and these counts are never added to or subtracted from the language
 counts (they count unique views per device, with noise).
 
