@@ -102,7 +102,8 @@ def test_build_and_validate(world):
     assert [r["views"] for r in en_rows] == [10, 0, 0, 0, 7, 0, 0, 0, 0, 0]
     cty = pq.read_table(build / "tables" / "views_country_daily.parquet").to_pylist()
     assert cty == [{"date": date(2015, 7, 5), "qid": "Q1", "project": "en.wikipedia",
-                    "country": "US", "views_dp": 120, "release_threshold": 90}]  # fmt: skip
+                    "country": "US", "page_id": 1, "views_dp": 120,
+                    "release_threshold": 90}]  # fmt: skip
     result = validate.check(build / "tables", END)
     assert result["problems"] == []
 
@@ -134,7 +135,7 @@ def test_validate_reports_missing_tables(tmp_path):
 
 def test_row_models_refuse_bad_rows():
     with pytest.raises(ValidationError):
-        schema.CountryDay(date=END, qid="Q1", project="en.wikipedia", country="US",
+        schema.CountryDay(date=END, qid="Q1", project="en.wikipedia", country="US", page_id=1,
                           views_dp=89, release_threshold=90)  # fmt: skip
     with pytest.raises(ValidationError):
         schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
@@ -173,3 +174,9 @@ def test_titles_that_are_not_articles_are_left_out(world):
     topics = pq.read_table(build / "tables" / "topics.parquet").to_pylist()
     assert [(t["qid"], t["wikipedias"]) for t in topics] == [("Q1", 2)]
     assert validate.check(build / "tables", END)["problems"] == []
+
+
+def test_calendar_keeps_only_links_to_released_topics(world):
+    _, _, _, cal = world
+    assert tables.calendar_table(cal, {"Q9"}).to_pylist()[0]["topics"] == ""
+    assert tables.calendar_table(cal, {"Q1"}).to_pylist()[0]["topics"] == "Q1"

@@ -98,6 +98,7 @@ class CountryDay(Row):
     qid: str = Field(pattern=QID)
     project: str = Field(pattern=PROJECT)
     country: str = Field(pattern=r"^[A-Z]{2}$")
+    page_id: int = Field(ge=1, description="the page the file counts (an item can have two)")
     views_dp: int = Field(ge=COUNTRY_THRESHOLD, description="noisy, as published")
     release_threshold: Literal[90]
 
@@ -129,8 +130,8 @@ ARROW: dict[str, pa.Schema] = {
     ),
     "totals_daily": pa.schema([("date", _D), ("project", _S), ("views", _I)]),
     "views_country_daily": pa.schema(
-        [("date", _D), ("qid", _S), ("project", _S), ("country", _S), ("views_dp", _I),
-         ("release_threshold", _I)]
+        [("date", _D), ("qid", _S), ("project", _S), ("country", _S), ("page_id", _I),
+         ("views_dp", _I), ("release_threshold", _I)]
     ),
     "calendar": pa.schema(
         [("event_id", _S), ("kind", _S), ("name", _S), ("start", _D), ("end", _D),
@@ -148,7 +149,7 @@ KEYS = {
     "series": ("qid", "project"),
     "views_language_daily": ("qid", "project", "date"),
     "totals_daily": ("project", "date"),
-    "views_country_daily": ("qid", "project", "country", "date"),
+    "views_country_daily": ("qid", "project", "country", "date", "page_id"),
     "calendar": ("event_id",),
 }
 

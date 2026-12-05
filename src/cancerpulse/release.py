@@ -101,6 +101,9 @@ FIELDS: list[tuple[str, str, str, str]] = [
     ("views_country_daily", "qid", "The topic.", _Q),
     ("views_country_daily", "project", "The Wikipedia.", _P),
     ("views_country_daily", "country", "The country, ISO 3166-1 alpha-2.", "two capital letters"),
+    ("views_country_daily", "page_id",
+     "The page the file counts. From 2026-07-24 a few English items appear under two pages on "
+     "the same day; both rows are kept as published and must not be added.", ">= 1"),
     ("views_country_daily", "views_dp",
      "Wikimedia's differentially private count, as published: noisy, and only where it passed "
      "the release threshold (90 views for lower-risk countries, 550 or 1,000 for medium and "

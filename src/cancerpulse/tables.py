@@ -176,11 +176,11 @@ def build_totals(
 def build_country(extract_dir: Path, pairs: set[tuple[str, str]]) -> pa.Table:
     t = country.load(extract_dir, pairs)
     t = t.sort_by([("date", "ascending"), ("item_id", "ascending"), ("project", "ascending"),
-                   ("country", "ascending")])  # fmt: skip
+                   ("country", "ascending"), ("page_id", "ascending")])  # fmt: skip
     return pa.table(
         {
             "date": t["date"], "qid": t["item_id"], "project": t["project"],
-            "country": t["country"], "views_dp": t["views_dp"],
+            "country": t["country"], "page_id": t["page_id"], "views_dp": t["views_dp"],
             "release_threshold": pa.array([COUNTRY_THRESHOLD] * t.num_rows, pa.int64()),
         },
         schema=ARROW["views_country_daily"],
@@ -208,11 +208,13 @@ def topics_table(path: Path, wikipedias: dict[str, int] | None = None) -> pa.Tab
     return pa.Table.from_pylist(rows, schema=ARROW["topics"])
 
 
-def calendar_table(path: Path) -> pa.Table:
+def calendar_table(path: Path, topics: set[str] | None = None) -> pa.Table:
+    """The calendar; with ``topics``, links to topics outside the release are dropped."""
     rows = []
     for e in read_events(path):
         row = e.model_dump()
-        row["topics"] = "|".join(e.topics)
+        kept = [q for q in e.topics if topics is None or q in topics]
+        row["topics"] = "|".join(kept)
         rows.append(row)
     return pa.Table.from_pylist(rows, schema=ARROW["calendar"])
 
@@ -265,7 +267,7 @@ def build_all(
         "views_country_daily": build_country(
             build / "country" / "days", {(s["qid"], s["project"]) for s in series}
         ),
-        "calendar": calendar_table(calendar_csv),
+        "calendar": calendar_table(calendar_csv, set(wikipedias)),
     }
     for name, table in tables.items():
         write(table, out / f"{name}.parquet")
