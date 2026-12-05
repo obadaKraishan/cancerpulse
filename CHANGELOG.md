@@ -6,7 +6,14 @@ All notable changes to CancerPulse are listed here. The format follows
 
 ## [Unreleased]
 
-### Added (the first version's data, built and checked locally; not released)
+## [0.1.0] - 2026-12-05
+
+The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/cancerpulse,
+tag `v0.1.0`) and a copy on Kaggle (https://www.kaggle.com/datasets/obadakraishan/cancerpulse).
+392 topics in 5,892 article series in 209 Wikipedias, daily from 2015-07-01 to 2026-12-03; the
+thin country table from 2023-02-06; 613 calendar events. Data CC0 1.0, code Apache-2.0.
+
+### Added (the first version's data)
 - One lock for every Wikimedia client on the maintainer's computer (`WIKIMEDIA_LOCK_FILE`, a
   `flock` held for one request, with a shared next-allowed time), Analytics calls at least 1.05 s
   apart across all of this project's processes, and a quiet window on Mondays from 10:30 to 13:00
