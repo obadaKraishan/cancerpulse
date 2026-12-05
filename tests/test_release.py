@@ -282,47 +282,6 @@ def test_final_card_has_no_draft(made):
     assert any("not marked DRAFT" in p for p in release.check(out, assets=assets))
 
 
-def test_kaggle_folder(pack, tmp_path):
-    out, manifest, _, assets = pack
-    folder = tmp_path / "k"
-    names = release.kaggle(
-        out,
-        folder,
-        assets / release.KAGGLE_COVER,
-        "someone",
-        "Version $version to $end: $rows_topics topics, $start_rows rows.",
-    )
-    assert names[0] == "00_start_here.csv" and "views_language_daily.csv" in names
-    desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
-    assert desc == f"Version 0.1.0 to {END}: 2 topics, 2 rows."
-    assert release.kaggle_check(folder, out, assets / release.KAGGLE_COVER) == []
-    meta = json.loads((folder / "dataset-metadata.json").read_text())
-    assert meta["id"] == "someone/cancerpulse" and meta["isPrivate"] is True
-    lines = (folder / "views_language_daily.csv").read_text().splitlines()
-    assert (
-        lines[0] == "date,qid,project,views"
-        and len(lines) - 1 == manifest["rows"]["views_language_daily"]
-    )
-    with pytest.raises(FileExistsError):
-        release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
-    (folder / "dataset-cover-image.png").write_bytes(png(560, 280))
-    (folder / "extra.csv.gz").write_bytes(b"")
-    (folder / "series.csv").write_text("h\n")
-    problems = " ".join(release.kaggle_check(folder, out, assets / release.KAGGLE_COVER))
-    assert "not the tracked Kaggle cover" in problems and "gzipped" in problems
-    assert "differ from the list" in problems and "series.csv has 0 rows" in problems
-
-
-def test_kaggle_start_here_must_come_first(pack, tmp_path):
-    out, _, _, assets = pack
-    folder = tmp_path / "k"
-    release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
-    (folder / "00_start_here.csv").rename(folder / "zz.csv")
-    assert any(
-        "not first" in p for p in release.kaggle_check(folder, out, assets / release.KAGGLE_COVER)
-    )
-
-
 def test_raw_names_are_ids(tmp_path):
     (tmp_path / "views" / "w" / "en.wikipedia").mkdir(parents=True)
     (tmp_path / "views" / "w" / "en.wikipedia" / "Q1.json.gz").write_bytes(b"")
@@ -376,13 +335,124 @@ def test_write_card_rewrites_only_the_card(pack):
     assert release.check(out, assets=assets, final=True) == []
 
 
-def test_kaggle_description_fills_the_partial_month(pack, tmp_path):
-    out, _, _, assets = pack
+def kaggle_folder(pack, tmp_path, description="About.", gaps=None):
+    out, _, _, _ = pack
     folder = tmp_path / "k"
-    release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone",
-                   "$last_month holds $last_month_days days.")  # fmt: skip
+    names = release.kaggle(out, folder, "someone", description, gaps)
+    return out, folder, names
+
+
+def test_kaggle_folder(pack, tmp_path):
+    out, folder, names = kaggle_folder(
+        pack, tmp_path, "Version $version to $end: $rows_topics topics, $start_rows rows."
+    )
+    manifest = pack[1]
+    assert names[0] == "00_start_here.csv" and "views_language_daily.csv" in names
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert meta["description"] == f"Version 0.1.0 to {END}: 2 topics, 2 rows.\n"
+    assert meta["id"] == "someone/cancerpulse" and meta["isPrivate"] is False
+    assert release.kaggle_check(folder, out) == []
+    lines = (folder / "views_language_daily.csv").read_text().splitlines()
+    assert lines[0] == "date,qid,project,views"
+    assert len(lines) - 1 == manifest["rows"]["views_language_daily"]
+    with pytest.raises(FileExistsError):
+        release.kaggle(out, folder, "someone", "About.")
+    (folder / "extra.csv.gz").write_bytes(b"")
+    (folder / "series.csv").write_text("h\n")
+    problems = " ".join(release.kaggle_check(folder, out))
+    assert "gzipped" in problems and "differ from the list" in problems
+    assert "series.csv has 0 rows" in problems
+
+
+def test_kaggle_folder_has_no_cover(pack, tmp_path):
+    out, folder, names = kaggle_folder(pack, tmp_path)
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert not set(names) & set(release.KAGGLE_COVER_NAMES) and "image" not in meta
+    (folder / "dataset-cover-image.jpg").write_bytes(png(560, 280))
+    assert any("a cover image" in p for p in release.kaggle_check(folder, out))
+    (folder / "dataset-cover-image.jpg").unlink()
+    (folder / "dataset-metadata.json").write_text(json.dumps({**meta, "image": "x.png"}))
+    assert any("'image' key" in p for p in release.kaggle_check(folder, out))
+
+
+def test_kaggle_folder_follows_the_live_visibility(pack, tmp_path):
+    out, folder, _ = kaggle_folder(pack, tmp_path)
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert meta["isPrivate"] is False
+    (folder / "dataset-metadata.json").write_text(json.dumps({**meta, "isPrivate": True}))
+    assert any("isPrivate" in p for p in release.kaggle_check(folder, out))
+
+
+def test_kaggle_start_here_must_come_first(pack, tmp_path):
+    out, folder, _ = kaggle_folder(pack, tmp_path)
+    (folder / "00_start_here.csv").rename(folder / "zz.csv")
+    assert any("not first" in p for p in release.kaggle_check(folder, out))
+
+
+def test_kaggle_description_fills_the_partial_month(pack, tmp_path):
+    _, folder, _ = kaggle_folder(pack, tmp_path, "$last_month holds $last_month_days days.")
     desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
-    assert desc == "July 2015 holds 10 days."
+    assert desc == "July 2015 holds 10 days.\n"
+
+
+def test_kaggle_file_descriptions_are_filled_from_the_pack(pack, tmp_path):
+    _, folder, _ = kaggle_folder(pack, tmp_path, gaps=[("bs.wikipedia", "2021-10-17"),
+                                                       ("pa.wikipedia", "2021-10-17")])  # fmt: skip
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    by_path = {r["path"]: r["description"] for r in meta["resources"]}
+    assert [r["path"] for r in meta["resources"]] == [n for n, _ in release.KAGGLE_FILE_TEXTS]
+    assert all("$" not in d for d in by_path.values())
+    assert by_path["00_start_here.csv"].startswith(
+        "Start here. One row per topic and month (2 rows)"
+    )
+    assert (
+        "The last month is partial: July 2015 holds 10 days (see days)"
+        in by_path["00_start_here.csv"]
+    )
+    assert by_path["topics.csv"].startswith(
+        "One row per Wikidata item followed: 2 topics (1 cancers, 1 screening tests)"
+    )
+    assert "3 series in 2 Wikipedias" in by_path["series.csv"]
+    assert "1 dated US events: 1 awareness months" in by_path["calendar.csv"]
+    assert "for each of the 2 core Wikipedias" in by_path["known_breaks.csv"]
+    assert "(2025-03-15, 2026-06-20 and 2026-10-26)" in by_path["known_breaks.csv"]
+    assert "from 2015-07-03." in by_path["totals_daily.csv"]
+    assert "No row on 2021-10-17 for 2 small Wikipedias" in by_path["totals_daily.csv"]
+    assert f"from 2015-07-01 to {END} (19 rows)" in by_path["views_language_daily.csv"]
+
+
+def test_kaggle_text_puts_each_paragraph_and_item_on_one_line():
+    md = ("**Lead.** A paragraph that\nwraps over\nthree lines.\n\n## Heading\n\n"
+          "- **one**: an item that\n  goes on.\n- two\n1. first\n   still first\n\n"
+          "| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nx = 1\n  y = 2\n```\n")  # fmt: skip
+    assert release.kaggle_text(md) == (
+        "**Lead.** A paragraph that wraps over three lines.\n\n## Heading\n\n"
+        "- **one**: an item that goes on.\n- two\n1. first still first\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nx = 1\n  y = 2\n```\n"
+    )  # fmt: skip
+    once = release.kaggle_text(md)
+    assert release.kaggle_text(once) == once
+
+
+def test_kaggle_metadata_carries_columns_sources_and_frequency(pack, tmp_path):
+    _, folder, _ = kaggle_folder(
+        pack, tmp_path, "A paragraph\nthat wraps.\n\n- an item\n  that wraps"
+    )
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert meta["description"] == "A paragraph that wraps.\n\n- an item that wraps\n"
+    assert meta["expectedUpdateFrequency"] == "monthly"
+    sources = meta["userSpecifiedSources"].splitlines()
+    assert len(sources) == 4 and all(line.startswith("- ") for line in sources)
+    assert f"to {END}" in sources[0] and "read on 2026-12-04" in sources[3]
+    by_path = {r["path"]: r for r in meta["resources"]}
+    total = 0
+    for name in sorted(p.name for p in folder.glob("*.csv")):
+        fields = by_path[name]["schema"]["fields"]
+        header = (folder / name).read_text().splitlines()[0].split(",")
+        assert [f["name"] for f in fields] == header, name
+        assert all(f["description"] and "type" not in f for f in fields)
+        total += len(fields)
+    assert total == 81 and "schema" not in by_path["00_start_here.xlsx"]
 
 
 def test_the_card_cites_the_zenodo_archive(pack):
