@@ -522,9 +522,9 @@ def pack_facts(root: Path, topic_dir: Path, end: date, draft: bool = True) -> di
     gaps = sorted((p, d.isoformat()) for t, p, d in validate.read_known_gaps(root / KNOWN_GAPS)
                   if t == "totals_daily")  # fmt: skip
     citation = (
-        f"Kraishan, O. (2026). *CancerPulse: daily public attention to cancers, screening tests "
-        f"and treatments on Wikipedia* [Data set]. Hugging Face. {release.HF_URL}. "
-        "See also `CITATION.cff`."
+        "Kraishan, O. (2026). *CancerPulse: daily public attention to cancers, screening tests "
+        "and treatments on Wikipedia* (Version {version}) [Data set]. Hugging Face. "
+        f"{release.HF_URL}. See also `CITATION.cff`."
     )
     return {
         "draft": draft,
@@ -543,9 +543,9 @@ def pack_facts(root: Path, topic_dir: Path, end: date, draft: bool = True) -> di
         },
         "country": (
             f"Over {cov.get('days_with_file', 0):,} days, "
-            f"{cov.get('series_with_any_row_ever', 0):,} of the "
-            f"{cov.get('series_in_set', 0):,} series of the topic set ever had a country "
-            "row; on a median day "
+            f"{cov.get('series_with_any_row_ever', 0):,} of the topic set's "
+            f"{cov.get('series_in_set', 0):,} series ({len(kept):,} released) ever had a "
+            "country row; on a median day "
             f"{cov.get('series_with_a_row_per_day', {}).get('median', 0):,} did."
         )
         if cov
@@ -602,6 +602,14 @@ def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
             f"pack {args.version}: {len(manifest['files'])} files, "
             f"{sum(f['bytes'] for f in manifest['files']) / 1e6:,.1f} MB -> {pack}"
         )
+    if args.step == "card":
+        topic_dir = root / args.topic_dir
+        manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+        end = date.fromisoformat(manifest["span"]["end"])
+        release.write_card(pack, build / "tables",
+                           pack_facts(root, topic_dir, end, draft=not args.final),
+                           breaks.rows(build))  # fmt: skip
+        say(f"card of {pack.name} written" + (" (final, no DRAFT)" if args.final else ""))
     if args.step == "kaggle":
         out = Path(str(pack) + "-kaggle")
         description = (root / args.kaggle_description).read_text(encoding="utf-8")
@@ -629,7 +637,8 @@ def cmd_cover(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     assets = root / args.assets
     caption = (
         f"Daily views of the {len(lines)} most-read cancer articles in English Wikipedia, "
-        f"July 2015 to {end:%B %Y}, each scaled to its own peak; Octobers shaded"
+        f"July 2015 to {end:%B %Y}, each scaled to its own peak; breast cancer in rose, "
+        "Octobers shaded"
     )
     source = (
         "Source: Wikimedia Analytics API (page views, CC0) · CancerPulse, "
@@ -791,7 +800,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("release", help="build or check the release pack (nothing uploaded)")
-    p.add_argument("step", choices=["build", "check", "kaggle"])
+    p.add_argument("step", choices=["build", "check", "kaggle", "card"])
     p.add_argument("--version", default="0.1.0")
     p.add_argument("--pack", default=None, help="the pack folder (default: data/build/release)")
     p.add_argument("--topic-dir", default="data/topics/v1")

@@ -19,7 +19,7 @@ FACTS = {
     "left_out": {"not_articles": 1, "redirect": 1, "missing": 0, "not_language_editions": 0},
     "country": "", "calendar": {"read": "2026-12-04", "text": "one month."},
     "break_sums": {"2026-06-20": 0.97}, "gaps": [("bs.wikipedia", "2021-10-17")],
-    "citation": "Kraishan, O. (2026). CancerPulse.",
+    "citation": "Kraishan, O. (2026). CancerPulse (Version {version}).",
 }  # fmt: skip
 
 
@@ -361,3 +361,25 @@ def test_dataset_citation_from_the_software_one():
     assert "DRAFT" not in got and "type: dataset" in got and "license: CC0-1.0" in got
     assert [x for x in got.splitlines() if x.startswith("version:")] == ['version: "0.1.0"']
     assert f'url: "{release.HF_URL}"' in got and "repository-code" in got
+
+
+def test_write_card_rewrites_only_the_card(pack):
+    out, _, _, assets = pack
+    before = (out / "manifest.json").read_bytes()
+    text = release.write_card(out, out.parents[1] / "tables", {**FACTS, "draft": False},
+                              break_rows())  # fmt: skip
+    assert "DRAFT" not in text and "(Version 0.1.0)" in text
+    flat = " ".join(text.split())
+    assert "July 2015 holds 10 days" in flat, flat[:3000]
+    assert "core Wikipedias, those with articles on 100 or more topics" in flat
+    assert (out / "manifest.json").read_bytes() == before
+    assert release.check(out, assets=assets, final=True) == []
+
+
+def test_kaggle_description_fills_the_partial_month(pack, tmp_path):
+    out, _, _, assets = pack
+    folder = tmp_path / "k"
+    release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone",
+                   "$last_month holds $last_month_days days.")  # fmt: skip
+    desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
+    assert desc == "July 2015 holds 10 days."

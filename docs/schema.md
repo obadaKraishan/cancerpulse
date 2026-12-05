@@ -92,7 +92,7 @@ Key: `event_id`. Dates, names and links only (see [calendar.md](calendar.md)).
 | `source_date`, `retrieved` | date | the date the source gives; when it was read |
 | `topics` | `\|`-separated ids | topics the name or notice names |
 | `read_from` | URL, may be empty | an archived copy of the source page it was read from |
-| `provenance`, `model` | | `human_written`: copied by code from the source |
+| `provenance`, `model` | | `rule_selected`: chosen by fixed rules from US federal pages, with names and dates as the sources wrote them; no model wrote them |
 
 ## No people
 A table of public figures' announced diagnoses was considered and is **not** part of 0.1.0. Its

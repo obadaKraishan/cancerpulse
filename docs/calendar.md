@@ -18,7 +18,8 @@ series; their effect on attention is not assumed.
 Topics are linked by a rule: a topic is linked when its English title or label (or its plural)
 appears in the event's name or, for an FDA notice, in its notice, after lower-casing and replacing
 punctuation with spaces; general topics (cancer, neoplasm, carcinoma, metastasis) only when
-nothing more specific is named. Rows are copied by code from the sources (`human_written`).
+nothing more specific is named. Rows are chosen by code with fixed rules from US federal pages,
+with names and dates as the sources wrote them (`rule_selected`; no model wrote them).
 
 ## Counts by source and year
 

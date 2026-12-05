@@ -115,7 +115,7 @@ def test_build_from_saved_pages(tmp_path, monkeypatch):
     month = events[1]
     assert (month.start, month.end) == (date(2016, 10, 1), date(2016, 10, 31))
     assert month.source_url == "https://www.govinfo.gov/content/pkg/FR-2016-10-06/html/2016-1.htm"
-    assert month.topics == ("Q128581",) and month.provenance == "human_written"
+    assert month.topics == ("Q128581",) and month.provenance == "rule_selected"
     assert notes["proclamations"]["not_months"] == ["50th Anniversary of the National Cancer Act"]
     assert notes["uspstf"]["outside_span"] == ["Oral Cancer: Screening (2013-11-15)"]
     assert notes["fda"] == {"by_page": {"now.html": 1}, "duplicates_across_pages": 1}

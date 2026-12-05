@@ -149,7 +149,7 @@ def proclamation_events(
                 name=title, start=start, end=month_end(year, mon), country="US", body=FR_BODY,
                 source_url=GOVINFO.format(pub=published, number=number),
                 source_date=date.fromisoformat(doc["signing_date"]), retrieved=retrieved,
-                topics=link_topics(title, names), provenance="human_written",
+                topics=link_topics(title, names), provenance="rule_selected",
             )
         )  # fmt: skip
     return out, {"matched_cancer_in_text": data.get("count"), "not_months": skipped}
@@ -197,7 +197,7 @@ def uspstf_events(
                 event_id=event_id("guideline", name, when), kind="guideline", name=name,
                 start=when, country="US", body=USPSTF_BODY,
                 source_url=f"{USPSTF_SITE}/uspstf/recommendation/{slug}", source_date=when,
-                retrieved=retrieved, topics=link_topics(name, names), provenance="human_written",
+                retrieved=retrieved, topics=link_topics(name, names), provenance="rule_selected",
             )
         )  # fmt: skip
     return out, {"outside_span": outside}
@@ -277,7 +277,7 @@ def fda_events(
                 event_id=event_id("approval", r["name"], when), kind="approval",
                 name=r["name"], start=when, country="US", body=FDA_BODY, source_url=r["url"],
                 source_date=when, retrieved=retrieved, topics=link_topics(r["text"], names),
-                read_from=copy_url, provenance="human_written",
+                read_from=copy_url, provenance="rule_selected",
             )  # fmt: skip
             per_source[fname] += 1
     return list(seen.values()), {"by_page": dict(per_source), "duplicates_across_pages": duplicates}

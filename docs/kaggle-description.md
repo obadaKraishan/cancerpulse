@@ -13,6 +13,8 @@ description.
   topic's English Wikipedia article, the views of its articles in every Wikipedia together, and
   English Wikipedia's total views that month. It opens in Excel or any spreadsheet.
 - **`00_start_here.xlsx`**: the same rows, with a sheet that explains each column.
+- **The last month is partial**: $last_month holds $last_month_days days (the `days` column gives
+  each month's days), so its low total is not a drop.
 - **`fields.csv`** explains every column of every file.
 - The daily tables are large (`views_language_daily.csv` has $rows_views_language_daily rows):
   more than a spreadsheet holds. Read them with R, Python or a database, for example

@@ -3,9 +3,10 @@ figures' announced diagnoses.
 
 All models are frozen and refuse unknown fields. Every record carries ``provenance``: who wrote
 it. Rows copied from a source by code carry ``human_written`` (the source's people wrote them);
-topics chosen by the fixed ICD-code rule carry ``rule_selected`` (selected by a fixed rule from
-Wikidata's human-edited items; no language model chose them); rows a language model proposed
-carry ``llm_generated_unreviewed`` until a person checks them, with the model's name.
+topics chosen by the fixed ICD-code rule and calendar events chosen by fixed rules from US
+federal pages carry ``rule_selected`` (no language model chose or wrote them); rows a language
+model proposed carry ``llm_generated_unreviewed`` until a person checks them, with the model's
+name.
 """
 
 from __future__ import annotations

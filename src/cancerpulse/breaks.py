@@ -28,13 +28,14 @@ DIFF = (
 #: The dates, what changed, and where Wikimedia says so.
 DATES: dict[str, tuple[str, tuple[str, ...]]] = {
     "2025-03-15": (
-        "Wikimedia's improvements to bot detection of March 2025 (the middle of the month "
-        "is used): traffic counted as human before was reclassified as automated.",
+        "Mid-March 2025, for Wikimedia's improvements to bot detection of March 2025 (no exact "
+        "day is published): traffic counted as human before was reclassified as automated.",
         (DIFF,),
     ),
     "2026-06-20": (
-        "The first day of KAPOW's backfill: Wikimedia applied its new bot detection back to "
-        "this day in the public daily data, per-article and per-project counts included.",
+        "The first day of Wikimedia's re-processing of past days with KAPOW, its new bot "
+        "detection: the public daily data from this day on, per-article and per-project counts "
+        "included, use the new classification.",
         (KAPOW, T442233, DIFF),
     ),
     "2026-10-26": (

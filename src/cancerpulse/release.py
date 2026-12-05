@@ -100,6 +100,14 @@ THRESHOLD_AS_FOUND = (
 RULE_SELECTED = (
     "selected by a fixed rule from Wikidata's human-edited items; no language model chose them"
 )
+SEED_DRAFTED = (
+    "a language model drafted these rows (a name and its Wikidata item), and the maintainer "
+    "checked each one"
+)
+CALENDAR_RULE = (
+    "chosen by fixed rules from US federal pages, with names and dates as the sources wrote "
+    "them; no model wrote them"
+)
 FIELDS: list[tuple[str, str, str, str]] = [
     # table, column, meaning, allowed values
     ("topics", "qid", "The Wikidata item followed.", _Q),
@@ -116,7 +124,7 @@ FIELDS: list[tuple[str, str, str, str]] = [
      "icd10_c, icd10cm_c, icd11_malignant, seed_list"),
     ("topics", "provenance",
      f"How the row was chosen: rule_selected ({RULE_SELECTED}) or llm_drafted_human_validated "
-     "(a language model drafted the row from the seed list and a person checked it).",
+     f"({SEED_DRAFTED}).",
      "rule_selected, llm_drafted_human_validated, llm_drafted_human_edited"),
     ("topics", "model", "The language model that drafted the row, with its license.",
      "text, empty for rule_selected rows"),
@@ -126,7 +134,10 @@ FIELDS: list[tuple[str, str, str, str]] = [
     ("series", "core", "One of the 23 Wikipedias with 100 or more topics.", "1 or 0"),
     ("series", "status", "The API's answer: 404 means the title had no views at all.", "200, 404"),
     ("series", "first_day", "The first day with views; the series' rows start here.", _D),
-    ("series", "last_day", "The last day of the series.", _D),
+    ("series", "last_day",
+     "The series' last row: the span's last day (2026-12-03 in version 0.1.0) for every series "
+     "with views, whether or not its views stop earlier (later days are 0); empty for a series "
+     "the API answered 404.", _D),
     ("series", "rows", "Days in the series, first_day to last_day.", ">= 0"),
     ("series", "total_views", "The sum of the series' views.", ">= 0"),
     ("series", "late_start", "The first day with views is after 2015-07-31.", "1 or 0"),
@@ -177,8 +188,8 @@ FIELDS: list[tuple[str, str, str, str]] = [
     ("calendar", "read_from",
      "An archived copy of the source's own page it was read from (Wayback Machine or FDA's "
      "Archive-It collection); the capture's time is in the address.", "https URL, may be empty"),
-    ("calendar", "provenance", "Who wrote the row: the source's people (dates, names, links).",
-     "human_written"),
+    ("calendar", "provenance", f"How the row was chosen: rule_selected ({CALENDAR_RULE}).",
+     "rule_selected"),
     ("calendar", "model", "Empty: no model wrote these rows.", "empty"),
 ]  # fmt: skip
 
@@ -356,8 +367,6 @@ def build(
     cff = dataset_citation(citation.read_text(encoding="utf-8"), version)
     w.put("CITATION.cff", lambda: cff.encode("utf-8"), None, None, None)
     w.put(COVER, (assets / COVER).read_bytes, None, None, None)
-    facts["sizes"] = sizes(w.files)
-    (out / "README.md").write_text(card_text(facts), encoding="utf-8")
     manifest = {
         "dataset": DATASET,
         "version": version,
@@ -375,9 +384,27 @@ def build(
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, default=str) + "\n",
                                        encoding="utf-8")  # fmt: skip
+    write_card(out, tables_dir, facts, break_rows)
     if previous is not None:
         say(f"carried over from {previous.name}: {w.carried} of {len(w.files)} files")
     return manifest
+
+
+def write_card(
+    pack: Path, tables_dir: Path, facts: dict[str, Any], break_rows: list[dict[str, Any]]
+) -> str:
+    """Write the pack's card (``README.md``) from its manifest, the tables and ``facts``; the
+    manifest does not list the card, so a card can be rewritten without changing it."""
+    m = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+    end = date.fromisoformat(m["span"]["end"])
+    start_rows = next(f["rows"] for f in m["files"] if f["path"] == START_CSV)
+    facts = {**facts, **table_facts(tables_dir), "rows": m["rows"], "version": m["version"],
+             "end": end.isoformat(), "topic_set": m["topic_set"], "start_rows": start_rows,
+             "breaks": breaks.summary(break_rows), "sizes": sizes(m["files"]),
+             "last_month": f"{end:%B %Y}", "last_month_days": end.day}  # fmt: skip
+    text = card_text(facts)
+    (pack / "README.md").write_text(text, encoding="utf-8")
+    return text
 
 
 def dataset_citation(software: str, version: str) -> str:
@@ -439,6 +466,9 @@ def table_facts(tables_dir: Path) -> dict[str, Any]:
         "late": sum(series["late_start"].to_pylist()),
         "rename_check": dict(Counter(series["rename_check"].to_pylist())),
         "automated_wikipedias": len(set(auto["project"].to_pylist())),
+        "core": sorted(
+            language(p) for p in set(series.filter(series["core"])["project"].to_pylist())
+        ),
         "rows_at_90": pc.sum(pc.equal(country["views_dp"], COUNTRY_THRESHOLD)).as_py() or 0,
         "steps_on_time": _steps_words(*tables.steps_on_time(tables_dir)),
     }
@@ -466,9 +496,8 @@ def language(project: str) -> str:
 
 
 def readme_lines(f: dict[str, Any]) -> list[str]:
-    draft = " (DRAFT)" if f.get("draft", True) else ""
     return [
-        f"CancerPulse {f['version']}{draft}: daily attention to cancer topics on Wikipedia",
+        f"CancerPulse {f['version']}: daily attention to cancer topics on Wikipedia",
         "",
         f"{NOT_MEDICAL}. These files count how often Wikipedia articles about cancers, screening",
         "tests, treatments and vaccines were read. They say nothing about anyone's health, and",
@@ -477,7 +506,8 @@ def readme_lines(f: dict[str, Any]) -> list[str]:
         "Start here (sheet 'Start here'): one row per topic and month from July 2015, with the",
         "views of its English Wikipedia article, the views of its articles in every Wikipedia",
         "together, and English Wikipedia's total views that month. An empty cell means no",
-        "series row that month, never 0. The sheet 'Columns' explains each column.",
+        "series row that month, never 0. The last month is partial (the 'days' column gives",
+        "each month's days), so its low total is not a drop. 'Columns' explains each column.",
         "",
         f"Span: 2015-07-01 to {f['end']} (language series); 2023-02-06 on (country table).",
         f"Topic set {f['topic_set']}: {f['topics_released']} topics released "
@@ -510,9 +540,9 @@ Every data file in this pack (`data/`, `csv/`, `00_start_here.csv`, `00_start_he
 
 | Table | Source | The source's terms |
 |---|---|---|
-| `views_language_daily`, `totals_daily`, `series` | Wikimedia Analytics API (page views) | "Data provided by the API is available under the CC0 1.0 license" |
-| `views_country_daily` | Wikimedia's differentially private `country_project_page` files | The dumps license page: "All Analytics datasets are available under the Creative Commons Zero (CC0) public domain dedication, unless otherwise specified." |
-| `topics` | Wikidata | "All structured data (i.e. the main, Property, Lexeme, and EntitySchema namespaces) is released into the public domain under Creative Commons Zero." |
+| `views_language_daily`, `totals_daily`, `series` | Wikimedia Analytics API (page views) | "Data provided by the API is available under the CC0 1.0 license" ([access policy](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html)) |
+| `views_country_daily` | Wikimedia's differentially private `country_project_page` files | "All Analytics datasets are available under the Creative Commons Zero (CC0) public domain dedication, unless otherwise specified." ([dumps license page](https://dumps.wikimedia.org/legal.html)) |
+| `topics` | Wikidata | "All structured data (i.e. the main, Property, Lexeme, and EntitySchema namespaces) is released into the public domain under Creative Commons Zero." ([Wikidata:Licensing](https://www.wikidata.org/wiki/Wikidata:Licensing)) |
 | `calendar` | US Federal Register and GovInfo (presidential proclamations), the USPSTF, the FDA | Dates, names and links only, from US federal pages; no text of these pages is copied beyond names. |
 
 Article titles are names of Wikipedia articles; no article text is included.
@@ -630,8 +660,11 @@ screening or treatment, holds no data about readers, and collects no people.
   any spreadsheet and is made for charting a topic over time.
 - **`00_start_here.xlsx`**: the same rows, with a sheet that explains each column, the calendar
   and the fields of every table.
+- **The last month is partial**: {f["last_month"]} holds {f["last_month_days"]} days (the `days`
+  column gives each month's days), so its low total is not a drop.
 - **`fields.csv`** explains every column of every file; **`known_breaks.csv`** lists the days
-  Wikimedia changed its bot detection, with the step in each core Wikipedia.
+  Wikimedia changed its bot detection, with the step in each of the {len(f["core"])} core
+  Wikipedias, those with articles on 100 or more topics (`series.core`): {", ".join(f["core"])}.
 - The daily tables hold up to 2 million rows a year, more than a spreadsheet's 1,048,576:
   read them with R, Python or a database. In Python:
 
@@ -685,9 +718,8 @@ daily tables gzipped, one file a year (`csv/<table>/<table>-<year>.csv.gz`,
   a later version.
 - **Provenance:** {f["provenance"].get("rule_selected", 0):,} topics are `rule_selected`:
   {RULE_SELECTED}. {f["provenance"].get("llm_drafted_human_validated", 0):,} are
-  `llm_drafted_human_validated`: a language model proposed these Wikidata items from a seed
-  list of names and the maintainer checked each one; the rows hold Wikidata's facts, and no text
-  a model wrote ships ({REPO_URL}/blob/main/docs/licenses.md).
+  `llm_drafted_human_validated`: {SEED_DRAFTED}; the rows hold Wikidata's facts, and no text a
+  model wrote ships ({REPO_URL}/blob/main/docs/licenses.md).
 - **Series left out:** {left["not_articles"]} series whose Wikidata sitelink led to a redirect
   ({left["redirect"]}) or to no page ({left["missing"]}) when checked on 2026-12-04, as redirect
   views are not added; and {left["not_language_editions"]} series in Abstract Wikipedia, which
@@ -709,12 +741,15 @@ daily tables gzipped, one file a year (`csv/<table>/<table>-<year>.csv.gz`,
   ones). {THRESHOLD_AS_FOUND} ({f["rows_at_90"]:,} rows are exactly 90), and the table keeps
   them as published. **A missing row is not a zero**; noise is never removed and nothing is
   filled in. {f["country"]}
-- **Calendar** (read on {cal["read"]}): {cal["text"]}
+- **Calendar** (read on {cal["read"]}): {cal["text"]} Every row is `rule_selected`:
+  {CALENDAR_RULE}.
 
 ## Known breaks
 
-Wikimedia changed how it tells people from automated traffic on these dates, and daily human
-views step down at them. {breaks_text(f)}
+Wikimedia changed how it tells people from automated traffic at three points, and daily human
+views step down at them. **2025-03-15** stands for mid-March 2025 (Wikimedia gives no exact
+day); **2026-06-20** is the first day of Wikimedia's re-processing of past days with its new
+bot detection, KAPOW; **2026-10-26** is KAPOW's deployment. {breaks_text(f)}
 
 **Do not compare a language across these dates without allowing for them**, for example
 against the same days a year earlier. `known_breaks.csv` gives, for each date and core
@@ -725,8 +760,11 @@ step in this dataset's articles, raw and net of season.
 
 - **`views_language_daily`:** inside a series (from `series.first_day` to `series.last_day`)
   every day has a row, and 0 is a day the API listed no views. Before its first day there is
-  no row: the API listed no views for that title then. The series' first and last days, and
-  `rename_check`, tell whether the page existed under that title.
+  no row: the API listed no views for that title then. Every series with views runs to the
+  span's last day ({f["end"]}): when an article's views stop earlier (the page was moved,
+  merged or deleted, or nobody read it), the days after its last views are 0, because the API
+  listed none, and there is no row after `series.last_day`. The series' first day and
+  `rename_check` tell whether the page existed under that title.
 - **`totals_daily`:** one row per Wikipedia and day. {gap_words} `views_automated` is empty
   outside the core Wikipedias and before 2020-04-29.
 - **`views_country_daily`:** a missing row means the day was below the threshold or had no
@@ -763,7 +801,7 @@ Data: CC0 1.0. Code: Apache-2.0 ({REPO_URL}). See `LICENSES.md`.
 
 ## Citation
 
-{f["citation"]}
+{f["citation"].format(version=f["version"])}
 
 Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. CancerPulse is an
 independent project and is not endorsed by or affiliated with the Wikimedia Foundation.
@@ -797,7 +835,9 @@ def kaggle(pack: Path, out: Path, cover_png: Path, owner: str, description: str)
                     shutil.copyfileobj(src, dst, 1 << 20)
     shutil.copyfile(cover_png, out / KAGGLE_COVER_NAME)
     start_rows = next(f["rows"] for f in manifest["files"] if f["path"] == START_CSV)
+    end = date.fromisoformat(manifest["span"]["end"])
     values = {"version": manifest["version"], "end": manifest["span"]["end"], "hf_url": HF_URL,
+              "last_month": f"{end:%B %Y}", "last_month_days": str(end.day),
               "start_rows": f"{start_rows:,}",
               **{f"rows_{k}": f"{v:,}" for k, v in manifest["rows"].items()}}  # fmt: skip
     description = string.Template(description).substitute(values)
