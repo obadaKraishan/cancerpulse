@@ -6,11 +6,17 @@ License, Version 2.0 (see LICENSE).
 
 Parts of the code are ported from NewsAttention (https://github.com/obadaKraishan/newsattention),
 Apache License 2.0, same author: src/cancerpulse/client.py, durable.py, pageviews.py,
-dpviews.py and wikidata.py, with their tests, and the PNG writer and pixel font of
-src/cancerpulse/cover.py (the drawing is new). docs/provenance.md names the source commit and
+dpviews.py and wikidata.py, with their tests. docs/provenance.md names the source commit and
 every change.
 
-No Wikipedia text or page-view data is in this repository.
+The covers in assets/ are drawn from the dataset's page views (CC0 1.0) by
+src/cancerpulse/cover.py. Their type is Inter 4.1 by Rasmus Andersson
+(https://github.com/rsms/inter), under the SIL Open Font License 1.1, taken from its official
+release (https://github.com/rsms/inter/releases/tag/v4.1, Inter-4.1.zip, SHA-256
+9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e). The font files are not in
+this repository.
+
+No Wikipedia text and no page-view table is in this repository.
 
 Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. CancerPulse is an
 independent project and is not endorsed by or affiliated with the Wikimedia Foundation.

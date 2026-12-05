@@ -55,6 +55,7 @@ packages = ["src/cancerpulse"]
 include = [
     "/src",
     "/tests",
+    "/assets",
     "/README.md",
     "/LICENSE",
     "/CHANGELOG.md",
