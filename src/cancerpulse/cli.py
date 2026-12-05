@@ -613,9 +613,10 @@ def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     if args.step == "kaggle":
         out = Path(str(pack) + "-kaggle")
         description = (root / args.kaggle_description).read_text(encoding="utf-8")
-        names = release.kaggle(pack, out, assets / release.KAGGLE_COVER, args.kaggle_owner,
-                               description)  # fmt: skip
-        problems = release.kaggle_check(out, pack, assets / release.KAGGLE_COVER)
+        gaps = sorted((p, d.isoformat()) for t, p, d in validate.read_known_gaps(root / KNOWN_GAPS)
+                      if t == "totals_daily")  # fmt: skip
+        names = release.kaggle(pack, out, args.kaggle_owner, description, gaps)
+        problems = release.kaggle_check(out, pack)
         say(f"Kaggle folder: {len(names)} files -> {out}")
     else:
         problems = release.check(pack, raw_dir(root) if args.raw else None, assets, args.final)

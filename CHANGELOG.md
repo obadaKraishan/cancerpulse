@@ -6,6 +6,13 @@ All notable changes to CancerPulse are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The Kaggle folder's metadata carries the page's settings the command line can send: the
+  description with each paragraph and list item on one line, the sources, the update frequency
+  (monthly), each file's description and its columns' descriptions (81 columns in nine CSV
+  files), and the page's visibility (public). The folder holds no cover image: a metadata update
+  would send it cropped at fixed pixels, so the cover is set by hand on the website.
+
 ## [0.1.0] - 2026-12-05
 
 The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/cancerpulse,

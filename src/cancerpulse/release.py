@@ -21,7 +21,16 @@ file's manifest entry carries ``content_sha256``, the SHA-256 of its rows as CSV
 byte for byte, so a weekly version changes only the files whose rows changed.
 
 The Kaggle folder (:func:`kaggle`) holds one plain CSV per table, the start-here files, the field
-list and the known breaks, and the tracked Kaggle cover as ``dataset-cover-image.png``.
+list and the known breaks, and no cover image. Its ``dataset-metadata.json`` carries every
+setting of the Kaggle page the command line can send: the visibility (public, as the live page
+is), the description (each paragraph and list item on one line, as Kaggle shows a single newline
+as a line break), the tags, the sources (``userSpecifiedSources``), the update frequency, and each
+file's description with its columns' descriptions (``resources``, no types). A
+``kaggle datasets metadata --update`` sends every setting at once: a missing ``isPrivate`` goes
+out as false, a missing ``userSpecifiedSources`` blanks the sources and a missing ``resources``
+may clear the file descriptions; and it would send a cover cropped at fixed pixels (560 by 280
+from the top left), so there is no cover file and no ``image`` key: the cover stays as it was set
+by hand on the website.
 
 ``check`` covers every rule of the release (see :func:`check`); ``kaggle_check`` the Kaggle
 folder's.
@@ -64,7 +73,6 @@ YEARLY_PARQUET = "views_language_daily"
 START_CSV, START_XLSX = "00_start_here.csv", "00_start_here.xlsx"
 FIELDS_CSV, BREAKS_CSV = "fields.csv", "known_breaks.csv"
 COVER, KAGGLE_COVER = "cancerpulse_cover.png", "cancerpulse_kaggle.png"
-KAGGLE_COVER_NAME = "dataset-cover-image.png"
 COVER_SIZE = (1600, 800)
 #: Files every pack holds beside the tables (``manifest.json`` and ``README.md`` are not in the
 #: manifest, so a card-only fix leaves the manifest as it is).
@@ -810,11 +818,146 @@ independent project and is not endorsed by or affiliated with the Wikimedia Foun
 
 # --- the Kaggle folder --------------------------------------------------------------------
 
+#: The Kaggle page is public (Kaggle cannot make a public dataset private again), and every
+#: settings update sends the visibility: the folder says what the live page is.
+KAGGLE_PRIVATE = False
+#: Since 2026-12-05: no cover file in the folder and no "image" key in its metadata. A metadata
+#: update would send the cover cropped at fixed pixels (560 by 280 from the top left); the cover
+#: stays as it was set by hand on the website.
+KAGGLE_COVER_NAMES = tuple(
+    f"dataset-cover-image{ext}" for ext in (".png", ".jpg", ".jpeg", ".webp")
+)
+KAGGLE_METADATA = "dataset-metadata.json"
+#: The Kaggle page's update frequency: a new Kaggle version with each minor version, about
+#: monthly (the weekly patch versions are on Hugging Face only).
+KAGGLE_UPDATE_FREQUENCY = "monthly"
+#: The page's sources (Kaggle's "Provenance: Sources"), one line per item.
+KAGGLE_SOURCES = """\
+- Page views by language (views_language_daily, totals_daily, series): the Wikimedia Analytics
+  API (https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/), daily, all access,
+  agent user, from 2015-07-01 to $end. CC0 1.0.
+- Page views by country (views_country_daily): Wikimedia's differentially private
+  country_project_page files, from 2023-02-06, used as published
+  (https://meta.wikimedia.org/wiki/Differential_privacy). CC0 1.0.
+- Topics (topics): Wikidata (https://www.wikidata.org). CC0 1.0.
+- Calendar (calendar): US presidential proclamations (Federal Register and GovInfo), USPSTF
+  final recommendations and FDA oncology approval notices, read on $calendar_read; dates, names
+  and links only.
+"""
+#: The page's file descriptions (the words the maintainer's page uses), with every count and
+#: date filled from the pack; ``$partial`` and ``$gap_sentence`` may be empty.
+KAGGLE_FILE_TEXTS: tuple[tuple[str, str], ...] = (
+    (START_CSV, "Start here. One row per topic and month ($start_rows rows): the views of the "
+     "topic's English Wikipedia article, the views of its articles in every Wikipedia together, "
+     "and English Wikipedia's total views that month. It opens in Excel or any spreadsheet."
+     "$partial An empty cell means no series row that month, never 0."),
+    (START_XLSX, "The start-here rows as an Excel workbook, for people who work in a "
+     "spreadsheet. Sheets: Read me, Start here (the same $start_rows rows as 00_start_here.csv), "
+     "Columns (what each start-here column means), Calendar (the dated US events) and Fields "
+     "(every column of every table)."),
+    ("calendar.csv", "$rows_calendar dated US events: $awareness awareness months (from "
+     "presidential proclamations), $guidelines USPSTF final recommendations on cancer and "
+     "$approvals FDA oncology approval notices, each with its source; dates, names and links "
+     "only. The calendar is US-centred and incomplete: an event that is not listed may still "
+     "have happened."),
+    (FIELDS_CSV, "Every column of every file in this dataset: its table, type, meaning, allowed "
+     "values and license. Read it beside any table."),
+    (BREAKS_CSV, "The days Wikimedia changed how it tells people from automated traffic "
+     "($break_dates), with Wikimedia's sources and, for each of the $core core Wikipedias, the "
+     "step in the Wikipedia's total views and in this dataset's articles, raw and net of season. "
+     "Do not compare a language across these dates without allowing for them."),
+    ("series.csv", "One row per article on a topic in one Wikipedia: $rows_series series in "
+     "$wikipedias Wikipedias, with the title whose views were read, its first and last day, its "
+     "total views and what the rename check found."),
+    ("topics.csv", "One row per Wikidata item followed: $rows_topics topics ($kinds), with their "
+     "ICD codes, the rule that chose each one and its provenance."),
+    ("totals_daily.csv", "All views of a Wikipedia on a day by people (agent user), the "
+     "denominator for a topic's share ($rows_totals_daily rows); for the $core core Wikipedias "
+     "also the views the API classes as automated, from $automated_from.$gap_sentence"),
+    ("views_country_daily.csv", "Wikimedia's differentially private count for a series, a "
+     "country and a day, as published, from $country_from ($rows_views_country_daily rows). A row "
+     "exists only where the noisy count passed the release threshold (90 views for lower-risk "
+     "countries), so a missing row is not a zero. Languages are not countries: never add these "
+     "counts to, or subtract them from, the language counts."),
+    ("views_language_daily.csv", "Views of a series on a day by people (agent user, all "
+     "access), exact, from $start to $end ($rows_views_language_daily rows). Inside a series "
+     "every day has a row, and 0 is a day the API listed no views; before a series' first day "
+     "there is no row. Wikimedia's bot detection changed on $break_dates: see known_breaks.csv."),
+)  # fmt: skip
+#: The columns of fields.csv itself.
+FIELDS_COLUMNS = (
+    ("table", "The table or file the column belongs to."),
+    ("column", "The column's name."),
+    ("type", "The column's type: string, integer, decimal, boolean or date."),
+    ("meaning", "What the column holds."),
+    ("allowed_values", "The values the column may take."),
+    ("license", "The column's license."),
+)
+_KIND_WORDS = (("cancer", "cancers"), ("screening", "screening tests"),
+               ("treatment", "treatments"), ("prevention", "vaccines"))  # fmt: skip
 
-def kaggle(pack: Path, out: Path, cover_png: Path, owner: str, description: str) -> list[str]:
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def kaggle_values(
+    pack: Path, manifest: dict[str, Any], gaps: list[tuple[str, str]] | None = None
+) -> dict[str, str]:
+    """Every count and date the Kaggle texts use, from the manifest and the pack's tables, and
+    ``gaps`` ((project, day) where the totals list no row, from ``data/known_gaps.csv``)."""
+    start = date.fromisoformat(manifest["span"]["start"])
+    end = date.fromisoformat(manifest["span"]["end"])
+    start_rows = next(f["rows"] for f in manifest["files"] if f["path"] == START_CSV)
+    data = pack / "data"
+    topics = Counter(pq.read_table(data / "topics.parquet", columns=["kind"])["kind"].to_pylist())
+    series = pq.read_table(data / "series.parquet", columns=["project", "core"])
+    calendar = pq.read_table(data / "calendar.parquet", columns=["kind", "retrieved"])
+    kinds = Counter(calendar["kind"].to_pylist())
+    totals = pq.read_table(data / "totals_daily.parquet", columns=["date", "views_automated"])
+    auto = totals.filter(pc.is_valid(totals["views_automated"]))
+    last_day = (date(end.year + (end.month == 12), end.month % 12 + 1, 1) - end).days == 1
+    partial = (
+        "" if last_day else f" The last month is partial: {end:%B %Y} holds {end.day} days (see "
+        "days), so its low total is not a drop."
+    )  # fmt: skip
+    gap_days = sorted({d for _, d in gaps or []})
+    if not gap_days:
+        gap_sentence = ""
+    elif len(gap_days) == 1:
+        gap_sentence = (f" No row on {gap_days[0]} for {len(gaps or [])} small Wikipedias, which "
+                        "the API lists no total for.")  # fmt: skip
+    else:
+        gap_sentence = (f" No row on {len(gaps or [])} days of small Wikipedias, which the API "
+                        "lists no total for (see the data card).")  # fmt: skip
+    return {
+        "version": manifest["version"], "start": start.isoformat(), "end": end.isoformat(),
+        "hf_url": HF_URL, "last_month": f"{end:%B %Y}", "last_month_days": str(end.day),
+        "start_rows": f"{start_rows:,}", "partial": partial, "gap_sentence": gap_sentence,
+        "calendar_read": (pc.max(calendar["retrieved"]).as_py() or end).isoformat()
+        if calendar.num_rows else end.isoformat(),
+        "awareness": f"{kinds.get('awareness_month', 0):,}",
+        "guidelines": f"{kinds.get('guideline', 0):,}", "approvals": f"{kinds.get('approval', 0):,}",
+        "kinds": ", ".join(f"{topics[k]:,} {w}" for k, w in _KIND_WORDS if topics.get(k)),
+        "wikipedias": f"{len(set(series['project'].to_pylist())):,}",
+        "core": f"{len(set(series.filter(series['core'])['project'].to_pylist())):,}",
+        "automated_from": pc.min(auto["date"]).as_py().isoformat() if auto.num_rows else "",
+        "country_from": manifest.get("country_span_start", ""),
+        "break_dates": _and(sorted(breaks.DATES)),
+        **{f"rows_{k}": f"{v:,}" for k, v in manifest["rows"].items()},
+    }  # fmt: skip
+
+
+def kaggle(
+    pack: Path,
+    out: Path,
+    owner: str,
+    description: str,
+    gaps: list[tuple[str, str]] | None = None,
+) -> list[str]:
     """The Kaggle folder: one plain CSV per table (the yearly files joined, the header once),
-    the start-here files, the field list, the known breaks, the metadata and the cover (a copy
-    of the tracked Kaggle cover). Returns the files written."""
+    the start-here files, the field list, the known breaks and the page's metadata (no cover).
+    Returns the files written."""
     if out.exists():
         raise FileExistsError(f"{out} exists; move it aside first.")
     out.mkdir(parents=True)
@@ -833,69 +976,113 @@ def kaggle(pack: Path, out: Path, cover_png: Path, owner: str, description: str)
                     if i == 0:
                         dst.write(header)
                     shutil.copyfileobj(src, dst, 1 << 20)
-    shutil.copyfile(cover_png, out / KAGGLE_COVER_NAME)
-    start_rows = next(f["rows"] for f in manifest["files"] if f["path"] == START_CSV)
-    end = date.fromisoformat(manifest["span"]["end"])
-    values = {"version": manifest["version"], "end": manifest["span"]["end"], "hf_url": HF_URL,
-              "last_month": f"{end:%B %Y}", "last_month_days": str(end.day),
-              "start_rows": f"{start_rows:,}",
-              **{f"rows_{k}": f"{v:,}" for k, v in manifest["rows"].items()}}  # fmt: skip
-    description = string.Template(description).substitute(values)
-    meta = {
-        "title": "CancerPulse: Wikipedia Attention to Cancer",
-        "id": f"{owner}/cancerpulse",
-        "subtitle": "Daily Wikipedia views of cancer, screening and treatment articles",
-        "description": description,
-        "isPrivate": True,
-        "licenses": [{"name": "CC0-1.0"}],
-        "keywords": ["health", "cancer", "internet", "time series analysis", "tabular"],
-        "resources": [{"path": n, "description": d} for n, d in kaggle_files(manifest)],
-    }
-    (out / "dataset-metadata.json").write_text(json.dumps(meta, indent=2) + "\n", "utf-8")
+    values = kaggle_values(pack, manifest, gaps)
+    (out / KAGGLE_METADATA).write_text(
+        json.dumps(kaggle_metadata(owner, description, values), indent=2) + "\n", "utf-8"
+    )
     return sorted(p.name for p in out.iterdir())
 
 
-def kaggle_files(manifest: dict[str, Any]) -> list[tuple[str, str]]:
-    rows = manifest["rows"]
-    return [
-        (START_CSV, "Start here: one row per topic and month, with its views in English "
-         "Wikipedia and in all Wikipedias together, and English Wikipedia's monthly total."),
-        (START_XLSX, "The same rows in Excel, with sheets that explain each column, the "
-         "calendar and the fields."),
-        (FIELDS_CSV, "Every column of every file: type, meaning, allowed values, license."),
-        (BREAKS_CSV, "The days Wikimedia changed its bot detection, with the step in each "
-         "core Wikipedia's totals and topic series."),
-        ("topics.csv", f"The topics ({rows['topics']:,} rows): Wikidata items, kind, codes, "
-         "provenance."),
-        ("series.csv", f"The article series ({rows['series']:,} rows): one per topic and "
-         "Wikipedia, with first and last day and the rename check."),
-        ("views_language_daily.csv", "Daily views of each series "
-         f"({rows['views_language_daily']:,} rows), exact, agent user."),
-        ("totals_daily.csv", f"Each Wikipedia's daily views ({rows['totals_daily']:,} rows), the "
-         "denominator; automated views for the core Wikipedias."),
-        ("views_country_daily.csv", f"The thin country table ({rows['views_country_daily']:,} "
-         "rows): Wikimedia's differentially private counts of 90 or more; a missing row is not "
-         "a zero."),
-        ("calendar.csv", f"US awareness months, USPSTF recommendations and FDA approvals "
-         f"({rows['calendar']:,} rows), each with its source."),
-    ]  # fmt: skip
+def kaggle_metadata(owner: str, description: str, values: dict[str, str]) -> dict[str, Any]:
+    """The page's settings, as a metadata update would send them (every one, no cover)."""
+    columns = kaggle_columns()
+    return {
+        "title": "CancerPulse: Wikipedia Attention to Cancer",
+        "id": f"{owner}/cancerpulse",
+        "subtitle": "Daily Wikipedia views of cancer, screening and treatment articles",
+        "description": kaggle_text(string.Template(description).substitute(values)),
+        "isPrivate": KAGGLE_PRIVATE,
+        "licenses": [{"name": "CC0-1.0"}],
+        "keywords": ["health", "cancer", "internet", "time series analysis", "tabular"],
+        "userSpecifiedSources": kaggle_text(
+            string.Template(KAGGLE_SOURCES).substitute(values)
+        ).rstrip("\n"),
+        "expectedUpdateFrequency": KAGGLE_UPDATE_FREQUENCY,
+        "resources": [
+            {
+                "path": n,
+                "description": d,
+                **({"schema": {"fields": columns[n]}} if n in columns else {}),
+            }
+            for n, d in kaggle_files(values)
+        ],
+    }
 
 
-def kaggle_check(folder: Path, pack: Path, cover_png: Path) -> list[str]:
+def kaggle_columns() -> dict[str, list[dict[str, str]]]:
+    """Each CSV file's columns for the Kaggle page, with their meanings from fields.csv, in the
+    order of the file's header. No type: Kaggle detects types itself, and a declared one can
+    disagree with the page (it shows month as a date; the flags hold 1 and 0)."""
+    out: dict[str, list[dict[str, str]]] = {}
+    for table, column, _type, meaning, _allowed, _license in fields_rows():
+        out.setdefault(f"{table}.csv", []).append({"name": column, "description": meaning})
+    out[FIELDS_CSV] = [{"name": n, "description": m} for n, m in FIELDS_COLUMNS]
+    return out
+
+
+def kaggle_text(md: str) -> str:
+    """Markdown for Kaggle, which shows a single newline as a line break: each paragraph and
+    each list item on one line; headings, table rows and code blocks as they are."""
+    out: list[str] = []
+    block: list[str] = []
+    code = False
+
+    def flush() -> None:
+        if block:
+            out.append(" ".join(block))
+            block.clear()
+
+    for raw in md.splitlines():
+        line = raw.rstrip()
+        if line.startswith("```"):
+            flush()
+            out.append(line)
+            code = not code
+        elif code:
+            out.append(raw)
+        elif not line.strip():
+            flush()
+            out.append("")
+        elif line.startswith(("#", "|")):
+            flush()
+            out.append(line)
+        elif re.match(r"^\s*([-*]|\d+\.)\s", line):
+            flush()
+            block.append(line)
+        else:
+            block.append(line.strip())
+    flush()
+    return "\n".join(out).strip() + "\n"
+
+
+def kaggle_files(values: dict[str, str]) -> list[tuple[str, str]]:
+    """The page's files in the folder's order, each with its description filled in."""
+    return [(n, string.Template(t).substitute(values)) for n, t in KAGGLE_FILE_TEXTS]
+
+
+def kaggle_check(folder: Path, pack: Path) -> list[str]:
     problems = []
     manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
     names = sorted(p.name for p in folder.iterdir())
-    want = {n for n, _ in kaggle_files(manifest)} | {KAGGLE_COVER_NAME, "dataset-metadata.json"}
-    if set(names) != want:
-        problems.append(f"Kaggle folder: files {sorted(set(names) ^ want)} differ from the list")
+    want = {n for n, _ in KAGGLE_FILE_TEXTS} | {KAGGLE_METADATA}
+    if set(names) - set(KAGGLE_COVER_NAMES) != want:
+        problems.append(f"Kaggle folder: files {sorted((set(names) ^ want) - set(KAGGLE_COVER_NAMES))} "
+                        "differ from the list")  # fmt: skip
     if any(n.endswith(".gz") for n in names):
         problems.append("Kaggle folder: a gzipped file (Kaggle unpacks it on upload)")
     data_names = [n for n in names if n.endswith((".csv", ".xlsx"))]
     if data_names and data_names[0] != START_CSV:
         problems.append("Kaggle folder: the start-here file is not first")
-    cover = folder / KAGGLE_COVER_NAME
-    if not cover.exists() or sha256(cover) != sha256(cover_png):
-        problems.append("Kaggle folder: the cover is not the tracked Kaggle cover (SHA-256)")
+    if set(names) & set(KAGGLE_COVER_NAMES):
+        problems.append("Kaggle folder: a cover image (a metadata update would send it cropped; "
+                        "the cover is set by hand on the website)")  # fmt: skip
+    meta_path = folder / KAGGLE_METADATA
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    meta = meta.get("info") or meta
+    if "image" in meta:
+        problems.append("Kaggle folder: an 'image' key in the metadata")
+    if meta.get("isPrivate") is not KAGGLE_PRIVATE:
+        problems.append(f"Kaggle folder: isPrivate is not {KAGGLE_PRIVATE} (the live page)")
     for name in TABLES:
         path = folder / f"{name}.csv"
         if path.exists():
