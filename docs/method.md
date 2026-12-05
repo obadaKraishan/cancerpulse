@@ -31,16 +31,27 @@ Wikipedias with 100 or more topics are the core for comparisons across languages
   article in a language has no series there.
 - **Titles.** A series counts views of the article's current title. Articles whose views start
   more than 30 days after 2015-07-01 may have been renamed inside the span: for them the move log
-  is read (as many as the session's budget allows, most-read first), and when a move into the
-  title is found, the old title's views are joined (before the move they were the article's;
-  after it, the old title is a redirect whose readers reach the article; NewsAttention's method).
-  `series` says which series were checked and which were joined. Views through other redirects
-  (other spellings) are not added: the pilot measured them at 1.3% of English views for breast
-  cancer and 2.1% for lung cancer.
+  is read, and when a move into the title is found, the old title's views are joined (before the
+  move they were the article's; after it, the old title is a redirect whose readers reach the
+  article; NewsAttention's method). For version 0.1.0 every late series of the 23 core
+  Wikipedias was checked (1,240 series: 163 renamed, with 173 old titles joined; 712 with no
+  rename found; 365 new pages); late series in other Wikipedias were not. `series.rename_check`
+  gives each series' finding. A series that starts on time is not checked: an article renamed
+  later whose present title already had a few readers before the move keeps only those readers
+  before it (120 of the 2,218 core series that start on time step up eight times or more within
+  two months; some may be such renames, and a check for them is planned). Views through other
+  redirects (other spellings) are not added: the pilot measured them at 1.3% of English views for
+  breast cancer and 2.1% for lung cancer.
+- **Not language editions.** Abstract Wikipedia renders its pages from Wikidata; its series are
+  left out.
 - **One call per series.** A per-article call returns the whole span, so the backfill costs one
   call per article and language, and each week's update one more.
 - **The denominator:** each Wikipedia's daily total views (agent `user`) from the API's
-  aggregate, in `totals_daily`, so that a topic's share of a language's reading can be followed.
+  aggregate, in `totals_daily`, so that a topic's share of a language's reading can be followed;
+  for the 23 core Wikipedias also the views the API classes as `automated`, from 2020-04-29. Every
+  day of every series has its Wikipedia's total, except the days listed in `data/known_gaps.csv`
+  (14 small Wikipedias on 2021-10-17, where the API lists no total; asked again, it answered
+  404): no row there, never a zero.
 
 ## 4. Daily views by country
 
@@ -88,14 +99,16 @@ announced in the changelog.
 - Page views reflect who reads Wikipedia and how they reach it. Changes in search engines, in
   answers shown before a click, in Wikipedia's apps and in Wikimedia's bot detection can move the
   counts without any change in interest.
-- **Bot detection changed in 2026.** Wikimedia classified more traffic as automated with a new
-  system, deployed on 2026-10-26 and applied back to 2026-06-20 in the daily data the API serves
-  ([sources.md](sources.md#9-wikimedias-change-in-bot-detection-2026)); an earlier change came in
-  March 2025. Human views from those dates on are counted under the new rules. The change shows
-  no sharp break on 2026-06-20: over the 23 core Wikipedias, the median daily `user` views of the
-  28 days from that date were 0.945 times those of the 28 days before (0.972 for the same days a
-  year earlier), and for this dataset's articles together 0.898 (0.905 a year earlier). The
-  automated share of views stayed at about 26%. Long-run trends need this caution.
+- **Known breaks in bot detection.** Wikimedia changed how it tells people from automated
+  traffic in mid-March 2025 (no exact day is published; 2025-03-15 stands for it), on 2026-06-20
+  (the first day of its re-processing of past days with its new system, KAPOW) and on 2026-10-26
+  (KAPOW's deployment) ([sources.md](sources.md#9-wikimedias-change-in-bot-detection-2026)). The
+  sum of the 23 core Wikipedias moves little, but single Wikipedias do not: net of season, at
+  2026-06-20 the median step is 0.963 and 10 of 23 fall below 0.95 (Catalan 0.67, Armenian
+  0.69); at 2026-10-26 the median is 0.938 and 12 fall below 0.95 (Catalan 0.35); at 2025-03-15
+  the median is 0.943 and 12 fall below 0.95. The topic series step by other amounts than the
+  totals, so shares step too. `known_breaks.csv` gives each date's sources and the step in each
+  core Wikipedia; do not compare a language across these dates without allowing for them.
 - Languages are not countries. A language's counts mix readers from many places.
 - Wikidata's codes and sitelinks contain errors; the topic set is reviewed by hand at each
   release, and its exclusion list is published.

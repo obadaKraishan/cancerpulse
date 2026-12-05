@@ -33,10 +33,13 @@ for treatment" (P2176) of the cancer items: **219** drugs, 85 of them named for 
 (doxorubicin 19, cyclophosphamide 18, cisplatin 17, methotrexate 17 …). This list
 (`data/interim/topics/drug_candidates.csv`) could replace the hand-made 32 with a rule.
 
-**Provenance.** Rows found by the code query carry `human_written` (their content is Wikidata's,
-written by its editors; the rule that selects them is documented here). Seed rows and the
-exclusion list were drafted by a language model and carry `llm_generated_unreviewed` with the
-model's name until the maintainer reviews them.
+**Provenance.** Rows found by the code query carry `rule_selected`: selected by a fixed rule from
+Wikidata's human-edited items, and no language model chose them (until version 0.1.0 they were
+labeled `human_written`). Seed rows and the exclusion list were drafted by a language model and
+carry `llm_generated_unreviewed` with the model's name until the maintainer reviews them; after
+the review, kept seed rows are `llm_drafted_human_validated` (a language model drafted the row, a
+name and its Wikidata item, and the maintainer checked each one). [licenses.md](licenses.md)
+records why these rows may be published.
 
 ## 2. Articles in each language
 
@@ -80,7 +83,10 @@ page." CancerPulse follows NewsAttention's method, adapted:
   title only if the move log shows a move from it to the page (`list=logevents`,
   `letitle=<redirect>`). This costs one call per redirect, so it runs only for series whose
   views start late (the first day with views more than 30 days after 2015-07-01), which is what
-  a move inside the span looks like.
+  a move inside the span looks like. For version 0.1.0 all 1,240 late series of the 23 core
+  Wikipedias were checked (765 calls): 163 were renamed (173 old titles joined), 712 show no
+  rename (689 with no redirect, 23 with no move found) and 365 are new pages; the other
+  Wikipedias' late series were not checked. `series.rename_check` gives each finding.
 - **Old titles after the move.** As in NewsAttention, an old title that now redirects to the page
   keeps bringing readers; its views after the move are added to the series. An old title that
   became another article, a disambiguation page or nothing is left out.
@@ -137,4 +143,12 @@ core for comparisons is the 23 Wikipedias with 100 or more topics in the first b
 **Titles checked.** On 2026-12-04 each title was looked up on its Wikipedia: 5,893 were
 articles, 42 were redirects (Wikidata sitelinks that point to a redirect, mostly a subtype
 covered in a section of a broader article) and 19 no longer existed. Those 61 series are left
-out of the release tables, and a topic left with no series drops out of `topics`.
+out of the release tables, and a topic left with no series drops out of `topics`. The one series
+in Abstract Wikipedia, which renders its pages from Wikidata and is not a language edition, is
+left out too.
+
+**Released in 0.1.0:** 392 topics (355 cancers, 13 screening tests, 22 treatments, 2 vaccines) in
+5,892 series in 209 Wikipedias. Six topics have no released series, because each of their
+articles is a redirect: Q5446463 (fibroepithelioma of Pinkus), Q7131354 (panmyelosis), Q7315926
+(respiratory tract neoplasm), Q18554919 (bone cancer), Q18967342 (African cutaneous Kaposi
+sarcoma) and Q55786375 (diffuse astrocytoma).
