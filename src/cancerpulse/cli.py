@@ -545,6 +545,12 @@ OPEN_POINTS = (
     "file read.",
     "Calendar topics are linked by matching names; FDA's former page also lists blood-disorder "
     "approvals, which link to no topic.",
+    "From 2026-07-24, 66 English cells of the country files hold two page ids for one item on "
+    "one day; both rows are kept as published (`page_id`), never added.",
+    "61 series whose Wikidata sitelink led to a redirect (42) or to no page (19) on 2026-12-04 "
+    "are left out; 6 topics thus have no series and are not in `topics`.",
+    "Rename checks covered 232 of the 2,654 series that start late (the 23 core Wikipedias "
+    "first, most-read first) within 500 calls; the rest are flagged `rename_checked = 0`.",
     "The Hugging Face name `obadakr/cancerpulse` is proposed, not created.",
 )
 
