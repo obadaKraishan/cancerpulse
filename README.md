@@ -11,8 +11,19 @@ article, with a thin table by country where Wikimedia's privacy-protected countr
 calendar sits beside it: US awareness months, USPSTF screening recommendations and FDA approvals,
 so that rises in attention can be read against what happened. It collects no people.
 
-**Work in progress: nothing is released yet.** The first version's files are built and checked
-locally; a release waits for the maintainer's approval.
+**Status: published and updated weekly.** Release 0.1.0 (5 December 2026) covers 2015-07-01 to
+2026-12-03: 392 topics (355 cancers, 13 screening tests, 22 treatments, 2 vaccines) in 5,892
+article series in 209 Wikipedias, 19.5 million daily rows, the thin country table from
+2023-02-06 and a calendar of 613 US events.
+- The dataset on Hugging Face: <https://huggingface.co/datasets/obadakr/cancerpulse> (tag
+  `v0.1.0`). New days arrive each week as a patch version (0.1.1, 0.1.2 …), proposed as a pull
+  request on the dataset and published when the maintainer merges it.
+- A copy of the same tables on Kaggle, one CSV file per table, renewed with each minor version:
+  <https://www.kaggle.com/datasets/obadakraishan/cancerpulse>.
+
+Start with `00_start_here.csv` (one row per topic and month, which opens in a spreadsheet); the
+data card on Hugging Face explains every table, the known breaks in Wikimedia's bot detection and
+what an absent row means.
 
 ## Who it is for
 - Researchers in health communication and public health who study attention to cancer.
@@ -23,11 +34,12 @@ locally; a release waits for the maintainer's approval.
 - Page views count reading, not illness: they are not a count of cases or a sign of risk.
 - It holds no data about people who read Wikipedia.
 - Country figures are used only as Wikimedia publishes them: a page appears for a country and
-  day only when its privacy-protected count is above 90 views (550 or 1,000 for some countries),
-  missing rows are never zeros, and nothing is filled in.
+  day only when its privacy-protected count passed the release threshold of 90 views (550 or
+  1,000 for some countries; Wikimedia's README says more than 90, and the files hold counts of
+  90 or more), missing rows are never zeros, and nothing is filled in.
 
-## How it is built (drafts)
-- [Sources and their terms](docs/sources.md)
+## How it is built
+- [Sources and their terms](docs/sources.md) and [licenses](docs/licenses.md)
 - [The topic set](docs/topics.md)
 - [Schema](docs/schema.md) and [method](docs/method.md)
 - [The calendar](docs/calendar.md)
@@ -51,4 +63,4 @@ uv run pytest
 
 ## License
 The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-The data will be released under CC0 1.0, as its sources are.
+The data is released under CC0 1.0, as its sources are ([licenses](docs/licenses.md)).
