@@ -91,9 +91,11 @@ announced in the changelog.
 - **Bot detection changed in 2026.** Wikimedia classified more traffic as automated with a new
   system, deployed on 2026-10-26 and applied back to 2026-06-20 in the daily data the API serves
   ([sources.md](sources.md#9-wikimedias-change-in-bot-detection-2026)); an earlier change came in
-  March 2025. Human views from those dates on are counted under the new rules. In the totals of
-  the 23 core Wikipedias the change shows no sharp break on 2026-06-20 (see the release notes for
-  the measured step). Long-run trends need this caution.
+  March 2025. Human views from those dates on are counted under the new rules. The change shows
+  no sharp break on 2026-06-20: over the 23 core Wikipedias, the median daily `user` views of the
+  28 days from that date were 0.945 times those of the 28 days before (0.972 for the same days a
+  year earlier), and for this dataset's articles together 0.898 (0.905 a year earlier). The
+  automated share of views stayed at about 26%. Long-run trends need this caution.
 - Languages are not countries. A language's counts mix readers from many places.
 - Wikidata's codes and sitelinks contain errors; the topic set is reviewed by hand at each
   release, and its exclusion list is published.
