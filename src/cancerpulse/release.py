@@ -36,6 +36,7 @@ import io
 import json
 import re
 import shutil
+import string
 import struct
 from collections import Counter
 from collections.abc import Callable
@@ -48,7 +49,7 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-from cancerpulse import __version__, breaks, starthere
+from cancerpulse import __version__, breaks, starthere, tables
 from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD, RENAME_CHECKS, TABLES
 
 DATASET = "obadakr/cancerpulse"
@@ -418,7 +419,13 @@ def table_facts(tables_dir: Path) -> dict[str, Any]:
         "rename_check": dict(Counter(series["rename_check"].to_pylist())),
         "automated_wikipedias": len(set(auto["project"].to_pylist())),
         "rows_at_90": pc.sum(pc.equal(country["views_dp"], COUNTRY_THRESHOLD)).as_py() or 0,
+        "steps_on_time": _steps_words(*tables.steps_on_time(tables_dir)),
     }
+
+
+def _steps_words(found: int, of: int) -> str:
+    return (f"{found:,} of the {of:,} core series that start on time step up eight times or more "
+            "within two months; some of them may be such renames.")  # fmt: skip
 
 
 # --- texts --------------------------------------------------------------------------------
@@ -695,6 +702,9 @@ step in this dataset's articles, raw and net of season.
 - **Redirects are not added.** Readers who arrive through another title (a redirect) are not
   counted in a series; the pilot measured 1.3% of English views for breast cancer and 2.1% for
   lung cancer.
+- **Renames were checked only for series that start late** (after 2015-07-31). An article
+  renamed later in the span, whose present title already had a few readers before the move, is
+  not checked, and its earlier readers under the old title are not joined. {f.get("steps_on_time", "")}
 - **Languages are not countries**, and the country counts are noisy, thresholded and count
   unique views per device; never add or subtract them from the language counts. From
   2026-07-24 a few English items appear under two page ids on the same day (`page_id`); both
@@ -746,6 +756,11 @@ def kaggle(pack: Path, out: Path, cover_png: Path, owner: str, description: str)
                         dst.write(header)
                     shutil.copyfileobj(src, dst, 1 << 20)
     shutil.copyfile(cover_png, out / KAGGLE_COVER_NAME)
+    start_rows = next(f["rows"] for f in manifest["files"] if f["path"] == START_CSV)
+    values = {"version": manifest["version"], "end": manifest["span"]["end"], "hf_url": HF_URL,
+              "start_rows": f"{start_rows:,}",
+              **{f"rows_{k}": f"{v:,}" for k, v in manifest["rows"].items()}}  # fmt: skip
+    description = string.Template(description).substitute(values)
     meta = {
         "title": "CancerPulse: Wikipedia Attention to Cancer",
         "id": f"{owner}/cancerpulse",

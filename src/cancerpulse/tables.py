@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from cancerpulse import backfill, country
@@ -318,3 +319,29 @@ def build_all(
     counts["series_left_out_not_language_editions"] = left["not_language_editions"]
     (out / "counts.json").write_text(json.dumps(counts, indent=1) + "\n", encoding="utf-8")
     return counts
+
+
+def steps_on_time(tables_dir: Path, factor: int = 8, least: int = 3000) -> tuple[int, int]:
+    """Core series that start on time and whose views in two months reach ``factor`` times those
+    of the two months before (and at least ``least`` views): candidates for a rename that the
+    late-start check cannot see, or for a real event. Returns (candidates, core on-time series)."""
+    series = pq.read_table(tables_dir / "series.parquet").to_pylist()
+    on_time = {(r["qid"], r["project"]) for r in series
+               if r["core"] and not r["late_start"] and r["status"] == 200}  # fmt: skip
+    core = sorted({p for _, p in on_time})
+    lang = pq.read_table(tables_dir / "views_language_daily.parquet",
+                         filters=[("project", "in", core)] if core else None)  # fmt: skip
+    month = pc.add(pc.multiply(pc.year(lang["date"]), 100), pc.month(lang["date"]))
+    sums = pa.table({"q": lang["qid"], "p": lang["project"], "m": month, "v": lang["views"]})
+    by: dict[tuple[str, str], dict[int, int]] = {}
+    for r in sums.group_by(["q", "p", "m"]).aggregate([("v", "sum")]).to_pylist():
+        by.setdefault((r["q"], r["p"]), {})[r["m"]] = r["v_sum"]
+    found = 0
+    for key in on_time:
+        vals = [v for _, v in sorted(by.get(key, {}).items())]
+        for i in range(2, len(vals) - 1):
+            after, before = vals[i] + vals[i + 1], vals[i - 2] + vals[i - 1]
+            if after >= least and after >= factor * max(before, 1):
+                found += 1
+                break
+    return found, len(on_time)

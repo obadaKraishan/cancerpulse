@@ -285,8 +285,16 @@ def test_final_card_has_no_draft(made):
 def test_kaggle_folder(pack, tmp_path):
     out, manifest, _, assets = pack
     folder = tmp_path / "k"
-    names = release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
+    names = release.kaggle(
+        out,
+        folder,
+        assets / release.KAGGLE_COVER,
+        "someone",
+        "Version $version to $end: $rows_topics topics, $start_rows rows.",
+    )
     assert names[0] == "00_start_here.csv" and "views_language_daily.csv" in names
+    desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
+    assert desc == f"Version 0.1.0 to {END}: 2 topics, 2 rows."
     assert release.kaggle_check(folder, out, assets / release.KAGGLE_COVER) == []
     meta = json.loads((folder / "dataset-metadata.json").read_text())
     assert meta["id"] == "someone/cancerpulse" and meta["isPrivate"] is True

@@ -234,3 +234,10 @@ def test_renames_json_with_outcomes(tmp_path):
         ("Q1", "en.wikipedia"): "new_page",
         ("Q2", "en.wikipedia"): "no_redirect",
     }
+
+
+def test_steps_on_time(world):
+    raw, build, topic_dir, cal = world
+    tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    assert tables.steps_on_time(build / "tables") == (0, 2)
+    assert tables.steps_on_time(build / "tables", factor=1, least=1) == (0, 2)  # one month only
