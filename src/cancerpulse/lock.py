@@ -4,8 +4,10 @@ Several projects on the maintainer's computer call Wikimedia's servers. They sha
 file, so that only one request is in flight at a time whatever the project, and so that the
 pacing holds across processes:
 
-- the file's path is ``$WIKIMEDIA_LOCK_FILE``, else :data:`DEFAULT_PATH` (in the user's cache
-  folder);
+- the file's path is ``$WIKIMEDIA_LOCK_FILE``, else :data:`DEFAULT_PATH`:
+  ``~/Library/Caches/wikimedia-clients/request.lock`` on macOS, elsewhere
+  ``$XDG_CACHE_HOME/wikimedia-clients/request.lock`` or ``~/.cache/wikimedia-clients/request.lock``
+  (the same rule as ChatTagCite's client);
 - a request is sent only while holding an advisory ``flock`` on the file, and the lock is held
   for that one request;
 - the file holds the wall-clock time before which the next request may not start; a request
@@ -68,8 +70,11 @@ def cache_folder() -> Path:
     return Path(env) if env else Path.home() / ".cache"
 
 
-#: Provisional until ChatTagCite's client names its default; the two must be the same file.
-DEFAULT_PATH = cache_folder() / "wikimedia" / "request.lock"
+#: The same file as ChatTagCite's client uses (its ``default_lock_file``): the projects must
+#: share it to take turns.
+LOCK_DIR = "wikimedia-clients"
+LOCK_NAME = "request.lock"
+DEFAULT_PATH = cache_folder() / LOCK_DIR / LOCK_NAME
 
 
 def default_path() -> Path:

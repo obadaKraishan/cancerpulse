@@ -33,6 +33,7 @@ def test_default_path_reads_the_environment(monkeypatch, tmp_path):
     monkeypatch.delenv(lk.ENV_PATH)
     assert lk.default_path() == lk.DEFAULT_PATH
     assert lk.DEFAULT_PATH.name == "request.lock"
+    assert lk.DEFAULT_PATH.parent.name == "wikimedia-clients"
 
 
 @pytest.mark.parametrize(
