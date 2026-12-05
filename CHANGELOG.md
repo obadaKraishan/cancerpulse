@@ -6,6 +6,12 @@ All notable changes to CancerPulse are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The Kaggle folder's metadata carries every setting of the page the command line can send: the
+  description with each paragraph and list item on one line, the sources, the update frequency
+  (monthly) and each file's description with its columns' descriptions and types (81 columns in
+  nine CSV files).
+
 ### Added (the first version's data, built and checked locally; not released)
 - One lock for every Wikimedia client on the maintainer's computer (`WIKIMEDIA_LOCK_FILE`, a
   `flock` held for one request, with a shared next-allowed time), Analytics calls at least 1.05 s

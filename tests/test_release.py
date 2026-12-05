@@ -294,7 +294,7 @@ def test_kaggle_folder(pack, tmp_path):
     )
     assert names[0] == "00_start_here.csv" and "views_language_daily.csv" in names
     desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
-    assert desc == f"Version 0.1.0 to {END}: 2 topics, 2 rows."
+    assert desc == f"Version 0.1.0 to {END}: 2 topics, 2 rows.\n"
     assert release.kaggle_check(folder, out, assets / release.KAGGLE_COVER) == []
     meta = json.loads((folder / "dataset-metadata.json").read_text())
     assert meta["id"] == "someone/cancerpulse" and meta["isPrivate"] is True
@@ -382,4 +382,41 @@ def test_kaggle_description_fills_the_partial_month(pack, tmp_path):
     release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone",
                    "$last_month holds $last_month_days days.")  # fmt: skip
     desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
-    assert desc == "July 2015 holds 10 days."
+    assert desc == "July 2015 holds 10 days.\n"
+
+
+def test_kaggle_text_puts_each_paragraph_and_item_on_one_line():
+    md = ("**Lead.** A paragraph that\nwraps over\nthree lines.\n\n## Heading\n\n"
+          "- **one**: an item that\n  goes on.\n- two\n1. first\n   still first\n\n"
+          "| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nx = 1\n  y = 2\n```\n")  # fmt: skip
+    assert release.kaggle_text(md) == (
+        "**Lead.** A paragraph that wraps over three lines.\n\n## Heading\n\n"
+        "- **one**: an item that goes on.\n- two\n1. first still first\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nx = 1\n  y = 2\n```\n"
+    )  # fmt: skip
+    once = release.kaggle_text(md)
+    assert release.kaggle_text(once) == once
+
+
+def test_kaggle_metadata_carries_columns_sources_and_frequency(pack, tmp_path):
+    out, _, _, assets = pack
+    folder = tmp_path / "k"
+    release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone",
+                   "A paragraph\nthat wraps.\n\n- an item\n  that wraps")  # fmt: skip
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert meta["description"] == "A paragraph that wraps.\n\n- an item that wraps\n"
+    assert meta["expectedUpdateFrequency"] == "monthly"
+    sources = meta["userSpecifiedSources"].splitlines()
+    assert len(sources) == 4 and all(line.startswith("- ") for line in sources)
+    assert f"to {END}" in sources[0] and "read on 2026-12-04" in sources[3]
+    by_path = {r["path"]: r for r in meta["resources"]}
+    total = 0
+    for name in sorted(p.name for p in folder.glob("*.csv")):
+        fields = by_path[name]["schema"]["fields"]
+        header = (folder / name).read_text().splitlines()[0].split(",")
+        assert [f["name"] for f in fields] == header, name
+        assert all(f["description"] and f["type"] for f in fields)
+        total += len(fields)
+    assert total == 81 and "schema" not in by_path["00_start_here.xlsx"]
+    types = {f["name"]: f["type"] for f in by_path["views_language_daily.csv"]["schema"]["fields"]}
+    assert types == {"date": "datetime", "qid": "string", "project": "string", "views": "integer"}

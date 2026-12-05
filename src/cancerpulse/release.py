@@ -21,7 +21,15 @@ file's manifest entry carries ``content_sha256``, the SHA-256 of its rows as CSV
 byte for byte, so a weekly version changes only the files whose rows changed.
 
 The Kaggle folder (:func:`kaggle`) holds one plain CSV per table, the start-here files, the field
-list and the known breaks, and the tracked Kaggle cover as ``dataset-cover-image.png``.
+list and the known breaks, and the tracked Kaggle cover as ``dataset-cover-image.png``. Its
+``dataset-metadata.json`` carries every setting of the Kaggle page the command line can send: the
+description (each paragraph and list item on one line, as Kaggle shows a single newline as a
+line break), the tags, the sources (``userSpecifiedSources``), the update frequency, and each
+file's description with its columns' descriptions and types (``resources``). A
+``kaggle datasets metadata --update`` sends every setting at once: a missing ``isPrivate`` goes
+out as false, a missing ``userSpecifiedSources`` blanks the sources and a missing ``resources``
+may clear the file descriptions; and the command line crops a cover at fixed pixels (560 by 280
+from the top left), so the 1600 by 800 cover is set by hand on the website.
 
 ``check`` covers every rule of the release (see :func:`check`); ``kaggle_check`` the Kaggle
 folder's.
@@ -840,19 +848,110 @@ def kaggle(pack: Path, out: Path, cover_png: Path, owner: str, description: str)
               "last_month": f"{end:%B %Y}", "last_month_days": str(end.day),
               "start_rows": f"{start_rows:,}",
               **{f"rows_{k}": f"{v:,}" for k, v in manifest["rows"].items()}}  # fmt: skip
-    description = string.Template(description).substitute(values)
+    calendar = pq.read_table(pack / "data" / "calendar.parquet", columns=["retrieved"])
+    read = pc.max(calendar["retrieved"]).as_py() if calendar.num_rows else end
+    values["calendar_read"] = read.isoformat()
+    columns = kaggle_columns()
     meta = {
         "title": "CancerPulse: Wikipedia Attention to Cancer",
         "id": f"{owner}/cancerpulse",
         "subtitle": "Daily Wikipedia views of cancer, screening and treatment articles",
-        "description": description,
+        "description": kaggle_text(string.Template(description).substitute(values)),
         "isPrivate": True,
         "licenses": [{"name": "CC0-1.0"}],
         "keywords": ["health", "cancer", "internet", "time series analysis", "tabular"],
-        "resources": [{"path": n, "description": d} for n, d in kaggle_files(manifest)],
+        "userSpecifiedSources": kaggle_text(
+            string.Template(KAGGLE_SOURCES).substitute(values)
+        ).rstrip("\n"),
+        "expectedUpdateFrequency": KAGGLE_UPDATE_FREQUENCY,
+        "resources": [
+            {
+                "path": n,
+                "description": d,
+                **({"schema": {"fields": columns[n]}} if n in columns else {}),
+            }
+            for n, d in kaggle_files(manifest)
+        ],
     }
     (out / "dataset-metadata.json").write_text(json.dumps(meta, indent=2) + "\n", "utf-8")
     return sorted(p.name for p in out.iterdir())
+
+
+#: The Kaggle page's update frequency: a new Kaggle version with each minor version, about
+#: monthly (the weekly patch versions are on Hugging Face only).
+KAGGLE_UPDATE_FREQUENCY = "monthly"
+#: The page's sources (Kaggle's "Provenance: Sources"), one line per item.
+KAGGLE_SOURCES = """\
+- Page views by language (views_language_daily, totals_daily, series): the Wikimedia Analytics
+  API (https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/), daily, all access,
+  agent user, from 2015-07-01 to $end. CC0 1.0.
+- Page views by country (views_country_daily): Wikimedia's differentially private
+  country_project_page files, from 2023-02-06, used as published
+  (https://meta.wikimedia.org/wiki/Differential_privacy). CC0 1.0.
+- Topics (topics): Wikidata (https://www.wikidata.org). CC0 1.0.
+- Calendar (calendar): US presidential proclamations (Federal Register and GovInfo), USPSTF
+  final recommendations and FDA oncology approval notices, read on $calendar_read; dates, names
+  and links only.
+"""
+#: Column types as the Kaggle command line reads them (frictionless names).
+KAGGLE_TYPES = {"date": "datetime", "integer": "integer", "decimal": "numeric",
+                "boolean": "boolean", "string": "string"}  # fmt: skip
+#: The columns of fields.csv itself.
+FIELDS_COLUMNS = (
+    ("table", "The table or file the column belongs to."),
+    ("column", "The column's name."),
+    ("type", "The column's type: string, integer, decimal, boolean or date."),
+    ("meaning", "What the column holds."),
+    ("allowed_values", "The values the column may take."),
+    ("license", "The column's license."),
+)
+
+
+def kaggle_columns() -> dict[str, list[dict[str, str]]]:
+    """Each CSV file's columns for the Kaggle page, with their meanings and types, in the order
+    of the file's header."""
+    out: dict[str, list[dict[str, str]]] = {}
+    for table, column, type_, meaning, _allowed, _license in fields_rows():
+        out.setdefault(f"{table}.csv", []).append(
+            {"name": column, "description": meaning, "type": KAGGLE_TYPES[type_]}
+        )
+    out[FIELDS_CSV] = [{"name": n, "description": m, "type": "string"} for n, m in FIELDS_COLUMNS]
+    return out
+
+
+def kaggle_text(md: str) -> str:
+    """Markdown for Kaggle, which shows a single newline as a line break: each paragraph and
+    each list item on one line; headings, table rows and code blocks as they are."""
+    out: list[str] = []
+    block: list[str] = []
+    code = False
+
+    def flush() -> None:
+        if block:
+            out.append(" ".join(block))
+            block.clear()
+
+    for raw in md.splitlines():
+        line = raw.rstrip()
+        if line.startswith("```"):
+            flush()
+            out.append(line)
+            code = not code
+        elif code:
+            out.append(raw)
+        elif not line.strip():
+            flush()
+            out.append("")
+        elif line.startswith(("#", "|")):
+            flush()
+            out.append(line)
+        elif re.match(r"^\s*([-*]|\d+\.)\s", line):
+            flush()
+            block.append(line)
+        else:
+            block.append(line.strip())
+    flush()
+    return "\n".join(out).strip() + "\n"
 
 
 def kaggle_files(manifest: dict[str, Any]) -> list[tuple[str, str]]:
