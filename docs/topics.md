@@ -1,9 +1,11 @@
 # The topic set
 
-**Draft, 2026-12-04.** The first build, for the maintainer's review. Files:
+**Topic set v1 is frozen** (`data/topics/v1/`, section 5) after the maintainer's review of the
+first build. The first build's files stay as the candidates the review started from:
 `data/topics/topics.csv` (one row per Wikidata item), `data/topics/languages.csv` (topics with
-an article in each Wikipedia), `data/topics/seed.csv` (the hand-made seed list) and
-`data/topics/exclude.csv` (reviewed errors). Every row carries `provenance`.
+an article in each Wikipedia) and `data/topics/seed.csv` (the seed list a language model
+drafted); `data/topics/exclude.csv` holds the reviewed exclusions. Every row carries
+`provenance`.
 
 ## 1. How items are chosen
 
@@ -100,3 +102,39 @@ page." CancerPulse follows NewsAttention's method, adapted:
 - **Open for review:** the seed list (titles, and whether to add HPV vaccination as a
   "prevention" kind), the exclusion list, and whether cancer subtypes with very few articles
   (fewer than 5 Wikipedias: 148 items) belong in the first release.
+
+## 5. Topic set v1 (frozen 2026-12-04)
+
+Files: `data/topics/v1/topics.csv` (one row per item, with provenance and a `few_wikipedias`
+flag), `data/topics/v1/series.csv` (one row per item and Wikipedia, with the article's title and
+a `core` flag), `data/topics/v1/exclude.csv` and `data/topics/v1/review_counts.json`.
+
+**The review.** The maintainer looked at every row a language model drafted or that the code
+rule let in doubtfully, on a sheet with keep, drop or edit and a note:
+
+| Rows | Kept | Dropped | Later |
+|---|---|---|---|
+| Seed rows: 2 general cancers, 21 screening tests, 24 treatments | 37 | 10 | |
+| Seed rows: 32 named drugs | | | 32 (they wait for 0.2.0, from a rule-based list) |
+| Exclusions (items with a malignant code that are not cancers) | 6 (stay out) | 0 | |
+| Doubtful items let in by the code rule | 0 | 2 (now excluded) | |
+| Prevention (new kind): HPV vaccine, hepatitis B vaccine | 2 | 0 | |
+
+The dropped seed rows: biopsy, liquid biopsy and tumor markers (diagnosis and monitoring, not
+screening), genetic testing (too broad), BRCA mutation (a risk factor), digital rectal
+examination (a general examination), two titles that had resolved to the wrong article ("HPV
+test" to the article on the infection, and "CA-125" to a California state route), alternative
+cancer treatments (not an evidence-based treatment) and palliative care (supportive care). The
+two doubtful items (Adie–Critchley syndrome, human herpesvirus 8 infectious disease) are not
+cancers and joined the exclusion list. Kept rows are `llm_drafted_human_validated`; no row was
+edited.
+
+**v1:** 398 topics (361 cancers, 13 screening tests, 22 treatments, 2 vaccines) in 5,954 series
+in 207 Wikipedias; 148 topics have an article in fewer than 5 Wikipedias (kept, flagged). The
+core for comparisons is the 23 Wikipedias with 100 or more topics in the first build (`core` in
+`series.csv`).
+
+**Titles checked.** On 2026-12-04 each title was looked up on its Wikipedia: 5,893 were
+articles, 42 were redirects (Wikidata sitelinks that point to a redirect, mostly a subtype
+covered in a section of a broader article) and 19 no longer existed. Those 61 series are left
+out of the release tables, and a topic left with no series drops out of `topics`.
