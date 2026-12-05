@@ -482,34 +482,38 @@ def pack_facts(root: Path, topic_dir: Path, end: date) -> dict[str, Any]:
     counts = _json(topic_dir / "review_counts.json") or {}
     kinds = counts.get("topics", {})
     answers = counts.get("answers", {})
-    kept = sum(v for k, v in answers.items() if k.endswith(":keep"))
-    changed = sum(v for k, v in answers.items() if k.endswith(":edit"))
-    dropped = sum(v for k, v in answers.items() if k.endswith(":drop"))
     renames = _json(build / "renames" / "summary.json") or {}
     cov = _json(build / "country" / f"coverage_{topic_dir.name}.json") or {}
     cal = _json(build / "calendar_notes.json") or {}
     sh = _json(build / "shift_2026-06-20.json") or {}
     both = sh.get("sum_of_wikipedias_with_both_agents", {})
     series = review.read_series(topic_dir / "series.csv")
+    seed_keep, seed_drop = answers.get("seed:keep", 0), answers.get("seed:drop", 0)
+    topic_sum = sh.get("topic_series_sum", {}).get("all_core", {})
     return {
         "kinds": ", ".join(f"{n:,} {k}" for k, n in kinds.items()),
         "topics": counts.get("topics_all"),
         "series": f"{len(series):,}",
         "wikipedias": len({s["project"] for s in series}),
-        "review": f"{kept} kept, {changed} changed, {dropped} dropped",
+        "review": (
+            f"of the {seed_keep + seed_drop} seed rows, {seed_keep} kept and {seed_drop} "
+            f"dropped; {answers.get('prevention:keep', 0)} vaccines added; the "
+            f"{answers.get('exclusion:keep', 0)} exclusions confirmed; "
+            f"{answers.get('doubtful:drop', 0)} doubtful items excluded"
+        ),
         "renames": (
-            f"{renames.get('late_series', '?')} series start late; "
-            f"{renames.get('checked', '?')} checked, {renames.get('renamed', '?')} "
+            f"{renames.get('late_series', 0):,} series start late; "
+            f"{renames.get('checked', 0):,} checked, {renames.get('renamed', 0):,} "
             "renamed and joined"
         )
         if renames
         else "not yet checked",
         "country": (
-            f"Over {cov.get('days_with_file', '?')} days, "
-            f"{cov.get('series_with_any_row_ever', '?')} of "
-            f"{cov.get('series_in_set', '?')} series ever had a country row; on a "
-            f"median day {cov.get('series_with_a_row_per_day', {}).get('median', '?')} "
-            "did."
+            f"Over {cov.get('days_with_file', 0):,} days, "
+            f"{cov.get('series_with_any_row_ever', 0):,} of the "
+            f"{cov.get('series_in_set', 0):,} series of topic set v1 ever had a country "
+            "row; on a median day "
+            f"{cov.get('series_with_a_row_per_day', {}).get('median', 0):,} did."
         )
         if cov
         else "",
@@ -525,9 +529,11 @@ def pack_facts(root: Path, topic_dir: Path, end: date) -> dict[str, Any]:
         else "",
         "shift": (
             f"Across the 23 core Wikipedias the median daily `user` views of the 28 days "
-            f"from 2026-06-20 were {both.get('user', {}).get('step', '?')} times those of "
-            f"the 28 days before ({both.get('user', {}).get('step_year_before', '?')} a "
-            "year earlier); no sharp break shows on the day."
+            f"from 2026-06-20 were {both.get('user', {}).get('step', 0):.3f} times those "
+            f"of the 28 days before ({both.get('user', {}).get('step_year_before', 0):.3f} "
+            "a year earlier); for this dataset's articles together, "
+            f"{topic_sum.get('step', 0):.3f} ({topic_sum.get('step_year_before', 0):.3f} a "
+            "year earlier). No sharp break shows on the day."
         )
         if both
         else "",
