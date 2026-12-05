@@ -6,7 +6,32 @@ All notable changes to CancerPulse are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
+### Added (the first version's data, built and checked locally; not released)
+- One lock for every Wikimedia client on the maintainer's computer (`WIKIMEDIA_LOCK_FILE`, a
+  `flock` held for one request, with a shared next-allowed time), Analytics calls at least 1.05 s
+  apart across all of this project's processes, and a quiet window on Mondays from 10:30 to 13:00
+  Central in which batches do not start.
+- The topic review: a workbook for the maintainer and `cancerpulse review apply`, which freezes a
+  topic set. Topic set v1: 398 topics (361 cancers, 13 screening tests, 22 treatments, 2
+  vaccines in the new `prevention` kind) in 5,954 series; named drugs wait for 0.2.0.
+- The backfill (`cancerpulse backfill totals|views|titles|check`): daily views of every series
+  from 2015-07-01 and each Wikipedia's daily totals, written once by id, resumable, with a
+  progress file; a check that each title is still an article.
+- Rename checks for series that start late, within a cap on calls (`cancerpulse renames`).
+- The thin country table, read in place from the daily country files (`cancerpulse country`).
+- The calendar for the whole span (`cancerpulse calendar`): 48 US awareness months, 17 USPSTF
+  final recommendations and 548 FDA oncology approval notices.
+- The step in views around a day, for the 2026 change in Wikimedia's bot detection
+  (`cancerpulse shift`).
+- The release tables with row models, Arrow schemas, a builder and a validator
+  (`cancerpulse tables`, `cancerpulse validate`).
+- The release pack, built and checked locally (`cancerpulse release build|check`): Parquet and
+  yearly CSV files, start-here files, a draft data card, the licenses, the field list, a
+  manifest and a drawn cover.
+- The weekly update (`cancerpulse update`) and a description of the weekly job
+  (`docs/automation.md`); the job is not switched on.
+
+### Added (earlier)
 - A logged, polite HTTP client ported from NewsAttention (one request at a time, the project's
   User-Agent, back-off on 429 and 5xx from 5 s, `maxlag=5`, a stop on 403, caps on calls and
   bytes), with every request written to `data/usage_log.csv`.
@@ -28,6 +53,10 @@ All notable changes to CancerPulse are listed here. The format follows
   `calendar-sample`.
 
 ### Changed
+- Documents: the schema, the method, the topic set, the calendar and the sources describe the
+  first version; the unverified sentence on the country files' license is dropped (the dumps
+  license page covers them); the README says the data will be CC0 1.0 and that no people are
+  collected.
 - The README says that CancerPulse measures attention to pages, says nothing about anyone's
   health and is not medical advice, states the 90-view threshold of the country figures, and
   names the bodies it is independent of.
