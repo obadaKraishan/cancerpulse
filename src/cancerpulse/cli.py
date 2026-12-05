@@ -557,8 +557,8 @@ def pack_facts(root: Path, topic_dir: Path, end: date, draft: bool = True) -> di
                 f"{cal.get('by_kind', {}).get('guideline', 0)} USPSTF final recommendations on "
                 f"cancer and {cal.get('by_kind', {}).get('approval', 0)} FDA oncology approval "
                 "notices, each with its source; dates, names and links only. **Awareness months "
-                "come only from presidential proclamations**: there is none in 2026 and "
-                f"{months[2025]} in 2025 ({months[2026]} in 2026). A month is still observed "
+                f"come only from presidential proclamations**: there is {_count(months[2026])} "
+                f"in 2026 and {_count(months[2025])} in 2025. A month is still observed "
                 "without a proclamation, so its absence here is not the absence of the "
                 "observance. FDA's notices from 2023-01-19 come from FDA's page; earlier ones "
                 "from copies of FDA's own pages, a Wayback Machine capture of 2023-01-21 "
@@ -576,6 +576,10 @@ def pack_facts(root: Path, topic_dir: Path, end: date, draft: bool = True) -> di
         "gaps": gaps,
         "citation": citation,
     }
+
+
+def _count(n: int) -> str:
+    return {0: "none", 1: "one", 2: "two", 3: "three"}.get(n, f"{n:,}")
 
 
 def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:

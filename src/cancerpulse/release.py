@@ -553,6 +553,8 @@ def card_text(f: dict[str, Any]) -> str:
         for t in TABLES
     )
     rc = f["rename_check"]
+    checked = sum(rc.get(k, 0) for k in ("renamed", "no_rename_found", "new_page"))
+    unchecked = rc.get("not_checked", 0)
     left = f["left_out"]
     without = "; ".join(f"{q} ({why})" for q, why in f["topics_without_series"])
     gaps = f["gaps"]
@@ -626,11 +628,25 @@ or `pandas.read_parquet("hf://datasets/{DATASET}/data/topics.parquet")`; in R,
 | Table | Rows | What a row is |
 |---|---|---|
 | `topics` | {rows["topics"]:,} | a Wikidata item: {f["kinds"]} |
-| `series` | {rows["series"]:,} | an article on a topic in one Wikipedia ({f["wikipedias"]} Wikipedias) |
-| `views_language_daily` | {rows["views_language_daily"]:,} | views of a series on a day (exact; agent `user`) |
-| `totals_daily` | {rows["totals_daily"]:,} | all views of a Wikipedia on a day (the denominator); `automated` views too for the {f["automated_wikipedias"]} core Wikipedias |
-| `views_country_daily` | {rows["views_country_daily"]:,} | a series, a country and a day where Wikimedia's noisy count passed the **90-view** threshold (thin) |
-| `calendar` | {rows["calendar"]:,} | a dated US event: awareness month, USPSTF final recommendation, FDA approval |
+| `series` | {rows["series"]:,} | an article on a topic in one Wikipedia ({
+        f["wikipedias"]
+    } Wikipedias) |
+| `views_language_daily` | {
+        rows["views_language_daily"]:,} | views of a series on a day (exact; agent `user`) |
+| `totals_daily` | {
+        rows[
+            "totals_daily"
+        ]:,} | all views of a Wikipedia on a day (the denominator); `automated` views too for the {
+        f["automated_wikipedias"]
+    } core Wikipedias |
+| `views_country_daily` | {
+        rows[
+            "views_country_daily"
+        ]:,} | a series, a country and a day where Wikimedia's noisy count passed the **90-view** threshold (thin) |
+| `calendar` | {
+        rows[
+            "calendar"
+        ]:,} | a dated US event: awareness month, USPSTF final recommendation, FDA approval |
 
 Files: Parquet in `data/` ({_mb(sz.get("parquet", 0))}; `views_language_daily` one file a
 year), the main format, which the configurations above read. CSV copies in `csv/`: the three
@@ -658,11 +674,11 @@ daily tables gzipped, one file a year (`csv/<table>/<table>-<year>.csv.gz`,
 - **Language series:** the Wikimedia Analytics API, per article, daily, all access, agent
   `user`, from 2015-07-01. A series starts on its first day with views; inside it, a day the
   API did not list is 0.
-- **Renamed articles:** {f["late"]:,} series start after 2015-07-31. The core Wikipedias' late
-  series were checked in the move log (most-read first): {rc.get("renamed", 0):,} renamed (old
-  titles' views joined), {rc.get("no_rename_found", 0):,} with no rename found and
-  {rc.get("new_page", 0):,} new pages; {rc.get("not_checked", 0):,} were not checked
-  (`series.rename_check`).
+- **Renamed articles:** of the series whose views start after 2015-07-31, the
+  {checked:,} in the 23 core Wikipedias were checked in the move log: {rc.get("renamed", 0):,}
+  were renamed (their old titles' views are joined), {rc.get("no_rename_found", 0):,} show no
+  rename and {rc.get("new_page", 0):,} are new pages. The other Wikipedias' {unchecked:,}
+  late series were not checked (`series.rename_check`).
 - **Totals:** each Wikipedia's daily views (agent `user`), to read a topic's share; for the 23
   core Wikipedias also the views the API classes as `automated` (from 2020-04-29).
 - **Country table:** Wikimedia's differentially private `country_project_page` files from
@@ -704,7 +720,9 @@ step in this dataset's articles, raw and net of season.
   lung cancer.
 - **Renames were checked only for series that start late** (after 2015-07-31). An article
   renamed later in the span, whose present title already had a few readers before the move, is
-  not checked, and its earlier readers under the old title are not joined. {f.get("steps_on_time", "")}
+  not checked, and its earlier readers under the old title are not joined. {
+        f.get("steps_on_time", "")
+    }
 - **Languages are not countries**, and the country counts are noisy, thresholded and count
   unique views per device; never add or subtract them from the language counts. From
   2026-07-24 a few English items appear under two page ids on the same day (`page_id`); both
