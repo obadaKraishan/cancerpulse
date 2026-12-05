@@ -14,6 +14,10 @@ All notable changes to CancerPulse are listed here. The format follows
   would send it cropped at fixed pixels, so the cover is set by hand on the website.
 
 ### Changed
+- Documents: the data card of version 0.1.0 (`docs/data-card.md`), how versions are published and
+  what the maintainer checks before merging a weekly pull request (`docs/publish.md`), and the
+  method and the topic set as released (rename checks, provenance, the series left out, the
+  totals' automated views and known gaps, the known breaks).
 - The Zenodo DOI of the code and documents (all versions, 10.5281/zenodo.24867909; version 0.1.0,
   10.5281/zenodo.24867910) in the README, the citation file, the data card and the Kaggle
   description.

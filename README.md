@@ -43,6 +43,7 @@ what an absent row means. The code and documents of each release are archived on
   90 or more), missing rows are never zeros, and nothing is filled in.
 
 ## How it is built
+- [The data card](docs/data-card.md) and [how versions are published](docs/publish.md)
 - [Sources and their terms](docs/sources.md) and [licenses](docs/licenses.md)
 - [The topic set](docs/topics.md)
 - [Schema](docs/schema.md) and [method](docs/method.md)
