@@ -66,6 +66,8 @@ include = [
 line-length = 100
 target-version = "py310"
 src = ["src", "tests"]
+# A verbatim copy of the published data card: its code example stays as the card shows it.
+extend-exclude = ["docs/data-card.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
