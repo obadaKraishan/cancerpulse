@@ -90,7 +90,10 @@ show_missing = true
 
 [dependency-groups]
 dev = [
-    "matplotlib>=3.8",
+    # The cover is drawn on the maintainer's computer only; Pillow 13 (no known advisory) needs
+    # Python 3.11, so neither is installed on 3.10.
+    "matplotlib>=3.8; python_version >= '3.11'",
+    "pillow>=13; python_version >= '3.11'",
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.6",

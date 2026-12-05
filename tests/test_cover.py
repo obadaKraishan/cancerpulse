@@ -15,6 +15,7 @@ def test_smooth_and_scale():
 
 
 def test_ridges_and_both_covers(world, tmp_path):  # noqa: F811
+    pytest.importorskip("matplotlib")
     raw, build, topic_dir, cal = world
     tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
     lines = cover.ridges(build / "tables", START, END, n=5)
@@ -27,5 +28,6 @@ def test_ridges_and_both_covers(world, tmp_path):  # noqa: F811
 
 
 def test_fonts_must_be_found(tmp_path):
+    pytest.importorskip("matplotlib")
     with pytest.raises(FileNotFoundError):
         cover.draw(tmp_path / "x.png", [], date(2015, 7, 1), False, font_dir=tmp_path)
