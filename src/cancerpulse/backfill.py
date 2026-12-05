@@ -412,6 +412,26 @@ def check_totals(raw: Path, projects: list[str], start: date, end: date, agent: 
     return {"projects": len(projects), "outcomes": dict(out), "not_ending_on_end": not_ending}
 
 
+def title_batches(titles: list[str], most: int = 50, max_chars: int = 4000) -> list[list[str]]:
+    """Titles in batches of at most ``most``, whose URL-encoded length stays under
+    ``max_chars`` (long titles in some scripts would make the address too long: HTTP 414)."""
+    from urllib.parse import quote
+
+    out: list[list[str]] = []
+    cur: list[str] = []
+    size = 0
+    for t in titles:
+        n = len(quote(t, safe="")) + 3
+        if cur and (len(cur) >= most or size + n > max_chars):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(t)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
 def check_titles(
     client: WikimediaClient,
     raw: Path,
@@ -434,16 +454,15 @@ def check_titles(
             pages = read_gz(path)["pages"]
         else:
             pages = {}
-            titles = sorted({s.title for s in items})
-            for i in range(0, len(titles), 50):
+            for chunk in title_batches(sorted({s.title for s in items})):
                 data = client.action_api(
                     api_for_project(project),
-                    {"action": "query", "prop": "info", "titles": "|".join(titles[i : i + 50])},
+                    {"action": "query", "prop": "info", "titles": "|".join(chunk)},
                 )
                 query = data.get("query", {})
                 norm = {n["from"]: n["to"] for n in query.get("normalized", [])}
                 got = {p["title"]: p for p in query.get("pages", [])}
-                for t in titles[i : i + 50]:
+                for t in chunk:
                     p = got.get(norm.get(t, t), {})
                     pages[t] = ("missing" if p.get("missing") or p.get("invalid")
                                 else "redirect" if p.get("redirect") else "article")  # fmt: skip

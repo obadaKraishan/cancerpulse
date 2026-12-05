@@ -187,13 +187,19 @@ def build_country(extract_dir: Path, pairs: set[tuple[str, str]]) -> pa.Table:
     )  # fmt: skip
 
 
-def topics_table(path: Path) -> pa.Table:
+def topics_table(path: Path, wikipedias: dict[str, int] | None = None) -> pa.Table:
+    """The topics, with ``wikipedias`` recounted from the series kept (topics left with none
+    are dropped) when ``wikipedias`` is given."""
     with path.open(newline="", encoding="utf-8") as fh:
         raw_rows = list(csv.DictReader(fh))
     by_qid = {t.qid: t for t in read_topics(path)}
     rows = []
     for r in raw_rows:
         t = by_qid[r["qid"]]
+        if wikipedias is not None:
+            if not wikipedias.get(t.qid):
+                continue
+            t = t.model_copy(update={"wikipedias": wikipedias[t.qid]})
         row = t.model_dump()
         for key in ("icd10", "icd10cm", "icd11"):
             row[key] = "|".join(row[key])
@@ -218,6 +224,14 @@ def write(table: pa.Table, path: Path) -> None:
     tmp.replace(path)
 
 
+def not_articles(path: Path) -> set[tuple[str, str]]:
+    """Series whose title was a redirect or missing when checked (``backfill titles``)."""
+    if not path.exists():
+        return set()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {(x["qid"], x["project"]) for x in data.get("not_articles", [])}
+
+
 def build_all(
     topic_dir: Path,
     raw: Path,
@@ -230,6 +244,11 @@ def build_all(
     """Every table into ``build/tables``; returns the rows of each."""
     out = build / "tables"
     series = read_series(topic_dir / "series.csv")
+    left_out = not_articles(build / "backfill" / "titles.json")
+    series = [s for s in series if (s["qid"], s["project"]) not in left_out]
+    wikipedias: dict[str, int] = {}
+    for s in series:
+        wikipedias[s["qid"]] = wikipedias.get(s["qid"], 0) + 1
     renames = read_renames(build / "renames" / "renames.json", raw)
     windows = backfill.window_folders(raw, "views")
     rows = build_language(
@@ -238,7 +257,7 @@ def build_all(
     counts = {"views_language_daily": pq.ParquetFile(out / "views_language_daily.parquet")
               .metadata.num_rows}  # fmt: skip
     tables = {
-        "topics": topics_table(topic_dir / "topics.csv"),
+        "topics": topics_table(topic_dir / "topics.csv", wikipedias),
         "series": pa.Table.from_pylist(rows, schema=ARROW["series"]),
         "totals_daily": build_totals(
             raw, sorted({s["project"] for s in series}), backfill.window_folders(raw, "totals"), end
@@ -251,5 +270,6 @@ def build_all(
     for name, table in tables.items():
         write(table, out / f"{name}.parquet")
         counts[name] = table.num_rows
+    counts["series_left_out_not_articles"] = len(left_out)
     (out / "counts.json").write_text(json.dumps(counts, indent=1) + "\n", encoding="utf-8")
     return counts

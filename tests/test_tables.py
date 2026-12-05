@@ -78,7 +78,8 @@ def test_build_and_validate(world):
     raw, build, topic_dir, cal = world
     counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
     assert counts == {"views_language_daily": 10 + 9, "topics": 2, "series": 3,
-                      "totals_daily": 20, "views_country_daily": 1, "calendar": 1}  # fmt: skip
+                      "totals_daily": 20, "views_country_daily": 1, "calendar": 1,
+                      "series_left_out_not_articles": 0}  # fmt: skip
     series = {(r["qid"], r["project"]): r for r in
               pq.read_table(build / "tables" / "series.parquet").to_pylist()}  # fmt: skip
     en = series[("Q1", "en.wikipedia")]
@@ -158,3 +159,17 @@ def test_row_models_refuse_bad_rows():
                                       "retrieved": END, "topics": "Q1|Q2", "read_from": "",
                                       "provenance": "human_written", "model": ""})  # fmt: skip
     assert ok.topics == ("Q1", "Q2") and ok.read_from is None
+
+
+def test_titles_that_are_not_articles_are_left_out(world):
+    raw, build, topic_dir, cal = world
+    (build / "backfill").mkdir(parents=True, exist_ok=True)
+    (build / "backfill" / "titles.json").write_text(json.dumps(
+        {"titles": {}, "not_articles": [{"qid": "Q2", "project": "en.wikipedia",
+                                         "state": "redirect"}]}))  # fmt: skip
+    counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    assert counts["series"] == 2 and counts["topics"] == 1
+    assert counts["series_left_out_not_articles"] == 1
+    topics = pq.read_table(build / "tables" / "topics.parquet").to_pylist()
+    assert [(t["qid"], t["wikipedias"]) for t in topics] == [("Q1", 2)]
+    assert validate.check(build / "tables", END)["problems"] == []

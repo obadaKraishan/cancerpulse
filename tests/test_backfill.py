@@ -201,3 +201,11 @@ def test_check_titles_flags_redirects_and_missing(make_client, tmp_path):
     assert [o["qid"] for o in out["not_articles"]] == ["Q2", "Q3"]
     again = backfill.check_titles(client, tmp_path, series, date(2026, 12, 4), say=lambda m: None)
     assert again == out and len(session.calls) == 1
+
+
+def test_title_batches_keep_addresses_short():
+    long = ["அ" * 40 + str(i) for i in range(60)]  # about 360 encoded characters each
+    batches = backfill.title_batches(long)
+    assert sum(len(b) for b in batches) == 60
+    assert all(sum(len(t.encode()) * 3 for t in b) <= 4000 * 1.1 for b in batches)
+    assert backfill.title_batches([f"T{i}" for i in range(120)])[0] == [f"T{i}" for i in range(50)]
