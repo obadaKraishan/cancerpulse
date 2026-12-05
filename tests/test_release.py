@@ -383,3 +383,9 @@ def test_kaggle_description_fills_the_partial_month(pack, tmp_path):
                    "$last_month holds $last_month_days days.")  # fmt: skip
     desc = json.loads((folder / "dataset-metadata.json").read_text())["description"]
     assert desc == "July 2015 holds 10 days."
+
+
+def test_the_card_cites_the_zenodo_archive(pack):
+    out, _, _, _ = pack
+    card = (out / "README.md").read_text()
+    assert f"https://doi.org/{release.ZENODO_CONCEPT_DOI} (all versions)" in card

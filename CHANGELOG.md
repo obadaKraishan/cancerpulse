@@ -6,6 +6,11 @@ All notable changes to CancerPulse are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The Zenodo DOI of the code and documents (all versions, 10.5281/zenodo.24867909; version 0.1.0,
+  10.5281/zenodo.24867910) in the README, the citation file, the data card and the Kaggle
+  description.
+
 ## [0.1.0] - 2026-12-05
 
 The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/cancerpulse,

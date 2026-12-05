@@ -1,5 +1,7 @@
 # CancerPulse
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24867909.svg)](https://doi.org/10.5281/zenodo.24867909)
+
 **Not medical advice.** CancerPulse measures attention to Wikipedia pages: how often people
 open articles about cancers, screening tests and treatments. It says nothing about anyone's
 health and holds no medical information. For questions about your own health, talk to a doctor
@@ -23,7 +25,9 @@ article series in 209 Wikipedias, 19.5 million daily rows, the thin country tabl
 
 Start with `00_start_here.csv` (one row per topic and month, which opens in a spreadsheet); the
 data card on Hugging Face explains every table, the known breaks in Wikimedia's bot detection and
-what an absent row means.
+what an absent row means. The code and documents of each release are archived on Zenodo:
+<https://doi.org/10.5281/zenodo.24867909> (all versions; 0.1.0 is
+<https://doi.org/10.5281/zenodo.24867910>).
 
 ## Who it is for
 - Researchers in health communication and public health who study attention to cancer.
