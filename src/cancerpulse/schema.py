@@ -8,7 +8,8 @@ says anything about anyone's health. No table holds people.
 - ``series``: one row per item and Wikipedia (an article series).
 - ``views_language_daily``: daily views of each series, exact (Analytics API, agent ``user``),
   from the series' first day with views to the span's last day; zeros inside are true zeros.
-- ``totals_daily``: each Wikipedia's daily total views (agent ``user``), the denominator.
+- ``totals_daily``: each Wikipedia's daily total views (agent ``user``), the denominator, and
+  for the core Wikipedias the views the API classes as ``automated``.
 - ``views_country_daily``: the thin country table: Wikimedia's differentially private counts,
   as published, only where a page passed the release threshold (above 90 views for lower-risk
   countries); a missing row is never a zero.
@@ -27,6 +28,15 @@ from cancerpulse.models import QID, CalendarEvent, Topic
 
 PROJECT = r"^[a-z0-9-]+\.wikipedia$"
 COUNTRY_THRESHOLD = 90
+#: The results of a rename check, one per series (``series.rename_check``).
+RENAME_CHECKS = ("renamed", "no_rename_found", "new_page", "not_checked", "not_late")
+#: A rename check's finding (``renames.check``) as the series' ``rename_check``.
+RENAME_OUTCOMES = {
+    "renamed": "renamed",
+    "no_redirect": "no_rename_found",
+    "no_move_found": "no_rename_found",
+    "new_page": "new_page",
+}
 TABLES = (
     "topics", "series", "views_language_daily", "totals_daily", "views_country_daily",
     "calendar",
@@ -60,8 +70,7 @@ class SeriesRow(Row):
     rows: int = Field(ge=0)
     total_views: int = Field(ge=0)
     late_start: bool = Field(description="the first day with views is after 2015-07-31")
-    rename_checked: bool
-    renamed: bool = Field(description="a move into this title was found in the span")
+    rename_check: Literal["renamed", "no_rename_found", "new_page", "not_checked", "not_late"]
     old_titles: str = Field("", description="'|'-separated old titles joined, from the move log")
 
     @model_validator(mode="after")
@@ -75,8 +84,10 @@ class SeriesRow(Row):
                 raise ValueError("last_day before first_day")
             if self.rows != (self.last_day - self.first_day).days + 1:
                 raise ValueError("rows must cover every day from first_day to last_day")
-        if self.renamed and not self.rename_checked:
-            raise ValueError("a series is renamed only if it was checked")
+        if (self.rename_check == "renamed") != bool(self.old_titles):
+            raise ValueError("a renamed series has old titles, and only a renamed one")
+        if self.rename_check == "not_late" and self.late_start:
+            raise ValueError("a series that starts late is not 'not_late'")
         return self
 
 
@@ -91,6 +102,9 @@ class TotalsDay(Row):
     date: date
     project: str = Field(pattern=PROJECT)
     views: int = Field(ge=0)
+    views_automated: int | None = Field(
+        None, ge=0, description="the core Wikipedias only, from 2020-04-29; empty otherwise"
+    )
 
 
 class CountryDay(Row):
@@ -122,13 +136,14 @@ ARROW: dict[str, pa.Schema] = {
     "series": pa.schema(
         [("qid", _S), ("project", _S), ("title", _S), ("core", pa.bool_()), ("status", _I),
          ("first_day", _D), ("last_day", _D), ("rows", _I), ("total_views", _I),
-         ("late_start", pa.bool_()), ("rename_checked", pa.bool_()), ("renamed", pa.bool_()),
-         ("old_titles", _S)]
+         ("late_start", pa.bool_()), ("rename_check", _S), ("old_titles", _S)]
     ),
     "views_language_daily": pa.schema(
         [("date", _D), ("qid", _S), ("project", _S), ("views", _I)]
     ),
-    "totals_daily": pa.schema([("date", _D), ("project", _S), ("views", _I)]),
+    "totals_daily": pa.schema(
+        [("date", _D), ("project", _S), ("views", _I), ("views_automated", _I)]
+    ),
     "views_country_daily": pa.schema(
         [("date", _D), ("qid", _S), ("project", _S), ("country", _S), ("page_id", _I),
          ("views_dp", _I), ("release_threshold", _I)]

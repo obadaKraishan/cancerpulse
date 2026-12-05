@@ -91,7 +91,7 @@ def test_check_finds_new_pages_renames_and_respects_the_cap(make_client, tmp_pat
     assert "old-" in joins[0]["path"]
     renames.write_renames(tmp_path, out, joins)
     saved = json.loads((tmp_path / "renames" / "renames.json").read_text())
-    assert ["Q2", "de.wikipedia"] in saved["checked"]
+    assert ["Q2", "de.wikipedia", "renamed"] in saved["checked"]
     summary = json.loads((tmp_path / "renames" / "summary.json").read_text())
     assert summary["renamed"] == 1 and summary["old_titles_joined"] == 1
     # A second run reads what was written and sends nothing for those series.

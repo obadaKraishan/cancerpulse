@@ -89,6 +89,7 @@ show_missing = true
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.8",
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.6",

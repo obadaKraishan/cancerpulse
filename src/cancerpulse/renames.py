@@ -173,7 +173,7 @@ def write_renames(build: Path, checked: dict[str, Any], joins: list[dict[str, An
     out = build / "renames"
     out.mkdir(parents=True, exist_ok=True)
     (out / "renames.json").write_text(json.dumps({
-        "checked": [[r["qid"], r["project"]] for r in checked["results"]],
+        "checked": [[r["qid"], r["project"], r["outcome"]] for r in checked["results"]],
         "joins": joins,
     }, indent=1) + "\n", encoding="utf-8")  # fmt: skip
     summary = {k: v for k, v in checked.items() if k != "results"}

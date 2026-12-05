@@ -1,138 +1,173 @@
-"""The dataset's cover image, drawn by code (standard library only).
+"""The dataset's cover, drawn from its own tables.
 
-560 by 280 pixels, the size Kaggle asks for. The name sits in the top left in a small pixel
-font. Below it, three lines of invented daily views over a year (three languages, say) cross a
-shaded band, a month in which attention rises: what the dataset lets one look at. The numbers
-are made up for the drawing; no count from the data is drawn, and there is no logo, ribbon or
-mark of any organisation.
+Ridgelines of the most-read cancers in English Wikipedia: one line per article, daily from July
+2015 (a 7-day mean, so the lines read at this size), each scaled to its own peak, most-read at
+the top, with each October lightly shaded. Days before an article's series starts are not
+drawn.
 
-``python -m cancerpulse.cover OUT.png`` writes it; the tracked copy is ``cover.png`` next to this
-file, and a test checks that this code draws exactly its bytes. Ported from NewsAttention's
-``cover.py`` (Apache-2.0, same author): the PNG writer and the pixel font; the drawing is new.
+The family of covers: 1600 by 800 pixels, ground ``#F3EEE3``, ink ``#1E2228``, grey
+``#5F646D``, soft ``#9C978D``, type Inter (SIL Open Font License 1.1; taken from its official
+release, not kept in this repository). Two files, tracked in ``assets/``:
+
+- ``cancerpulse_kaggle.png``: the picture alone, no text (Kaggle's header is small and its
+  thumbnail a square crop); the Kaggle folder copies it as ``dataset-cover-image.png``;
+- ``cancerpulse_cover.png``: with the name, a one-line caption and a source line (the data
+  card shows it).
+
+``cancerpulse cover`` draws both from the built tables; matplotlib (a development dependency)
+does the drawing.
 """
 
 from __future__ import annotations
 
-import math
-import struct
-import sys
-import zlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
-WIDTH, HEIGHT = 560, 280
-TRACKED = Path(__file__).with_name("cover.png")
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
-PAPER = (246, 244, 239)
-INK = (33, 37, 41)
-RULE = (212, 207, 198)
-BAND = (236, 226, 214)
-LINES = ((15, 118, 110), (180, 83, 9), (88, 99, 128))
-
-#: 5 by 7 glyphs for the letters of the name.
-GLYPHS = {
-    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    "a": ("00000", "00000", "01110", "00001", "01111", "10001", "01111"),
-    "n": ("00000", "00000", "10110", "11001", "10001", "10001", "10001"),
-    "c": ("00000", "00000", "01110", "10000", "10000", "10001", "01110"),
-    "e": ("00000", "00000", "01110", "10001", "11111", "10000", "01110"),
-    "r": ("00000", "00000", "10110", "11001", "10000", "10000", "10000"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "u": ("00000", "00000", "10001", "10001", "10001", "10011", "01101"),
-    "l": ("01100", "00100", "00100", "00100", "00100", "00100", "01110"),
-    "s": ("00000", "00000", "01111", "10000", "01110", "00001", "11110"),
-}
-NAME = "CancerPulse"
-SCALE = 4
-LEFT, TOP = 24, 24
-DAYS = 364
-BAND_DAYS = (273, 304)  # a month of the invented year
+WIDTH, HEIGHT, DPI = 1600, 800, 100
+GROUND, INK, GREY, SOFT = "#F3EEE3", "#1E2228", "#5F646D", "#9C978D"
+RIDGES = 12
+SMOOTH_DAYS = 7
+EN = "en.wikipedia"
+FONT_FILES = ("Inter-Regular.ttf", "Inter-SemiBold.ttf")
 
 
-def views(series: int, day: int) -> float:
-    """Invented daily views: a level, a weekly rhythm, a slow drift, and a rise in the band."""
-    level = (60, 38, 22)[series]
-    weekly = 4 * math.sin(2 * math.pi * day / 7 + series)
-    drift = 6 * math.sin(2 * math.pi * day / DAYS * (1 + series * 0.5))
-    rise = 0.0
-    if BAND_DAYS[0] <= day <= BAND_DAYS[1] + 10:
-        t = (day - BAND_DAYS[0]) / (BAND_DAYS[1] - BAND_DAYS[0])
-        rise = (28, 16, 9)[series] * math.exp(-((t - 0.25) ** 2) / 0.08)
-    return level + weekly + drift + rise
+@dataclass(frozen=True)
+class Ridge:
+    qid: str
+    name: str
+    values: list[float | None]  # one per day from ``start``; None before the series starts
 
 
-def canvas() -> list[bytearray]:
-    rows = [bytearray(PAPER * WIDTH) for _ in range(HEIGHT)]
-
-    def fill(x0: int, y0: int, x1: int, y1: int, color: tuple[int, int, int]) -> None:
-        for y in range(max(0, y0), min(HEIGHT, y1)):
-            row = rows[y]
-            for x in range(max(0, x0), min(WIDTH, x1)):
-                row[3 * x : 3 * x + 3] = bytes(color)
-
-    base_y, top_y = HEIGHT - 26, 96
-    plot_w = WIDTH - 2 * LEFT
-
-    def px(day: int) -> int:
-        return LEFT + round(day * plot_w / (DAYS - 1))
-
-    fill(px(BAND_DAYS[0]), top_y - 8, px(BAND_DAYS[1]) + 1, base_y, BAND)
-    peak = max(views(s, d) for s in range(3) for d in range(DAYS))
-    for s in range(2, -1, -1):
-        prev = None
-        for d in range(DAYS):
-            y = base_y - round((base_y - top_y) * views(s, d) / peak)
-            x = px(d)
-            if prev is not None:
-                lo, hi = sorted((prev[1], y))
-                fill(x - 1, lo - 1, x + 1, hi + 1, LINES[s])
-            prev = (x, y)
-    fill(LEFT, base_y, WIDTH - LEFT, base_y + 1, RULE)
-    for m in range(13):
-        x = px(min(round(m * DAYS / 12), DAYS - 1))
-        fill(x, base_y + 1, x + 1, base_y + 5, RULE)
-
-    x = LEFT
-    for ch in NAME:
-        for gy, line in enumerate(GLYPHS[ch]):
-            for gx, bit in enumerate(line):
-                if bit == "1":
-                    ppx, ppy = x + gx * SCALE, TOP + gy * SCALE
-                    fill(ppx, ppy, ppx + SCALE, ppy + SCALE, INK)
-        x += 6 * SCALE
-    fill(LEFT, TOP + 8 * SCALE + 10, LEFT + 6 * SCALE * len(NAME) - SCALE, TOP + 8 * SCALE + 12,
-         RULE)  # fmt: skip
-    return rows
+def smooth(values: Sequence[int | None], days: int = SMOOTH_DAYS) -> list[float | None]:
+    """A centred mean over ``days`` days, of the days that have a value."""
+    half = days // 2
+    out: list[float | None] = []
+    for i in range(len(values)):
+        if values[i] is None:
+            out.append(None)
+            continue
+        window = [v for v in values[max(0, i - half) : i + half + 1] if v is not None]
+        out.append(sum(window) / len(window))
+    return out
 
 
-def _chunk(kind: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def scaled(values: Sequence[float | None]) -> list[float | None]:
+    """Each value over the series' own peak."""
+    peak = max((v for v in values if v is not None), default=0) or 1
+    return [None if v is None else v / peak for v in values]
 
 
-def render() -> bytes:
-    """The PNG file's bytes."""
-    raw = b"".join(b"\x00" + bytes(row) for row in canvas())
-    ihdr = struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _chunk(b"IHDR", ihdr)
-        + _chunk(b"IDAT", zlib.compress(raw, 9))
-        + _chunk(b"IEND", b"")
+def ridges(tables_dir: Path, start: date, end: date, n: int = RIDGES) -> list[Ridge]:
+    """The ``n`` cancers most read in English Wikipedia over the span, most-read first."""
+    topics = pq.read_table(tables_dir / "topics.parquet").to_pylist()
+    names = {t["qid"]: t["en_title"] or t["label_en"] or t["qid"] for t in topics
+             if t["kind"] == "cancer"}  # fmt: skip
+    lang = pq.read_table(
+        tables_dir / "views_language_daily.parquet",
+        filters=[("project", "=", EN)],
+        columns=["date", "qid", "views"],
     )
+    lang = lang.filter(pc.is_in(lang["qid"], value_set=pa.array(sorted(names))))
+    sums = lang.group_by(["qid"]).aggregate([("views", "sum")]).to_pylist()
+    top = [r["qid"] for r in sorted(sums, key=lambda r: (-r["views_sum"], r["qid"]))[:n]]
+    days = (end - start).days + 1
+    out = []
+    for qid in top:
+        part = lang.filter(pc.equal(lang["qid"], qid))
+        by_day = dict(zip(part["date"].to_pylist(), part["views"].to_pylist(), strict=True))
+        values = [by_day.get(start + timedelta(days=i)) for i in range(days)]
+        out.append(Ridge(qid, names[qid], scaled(smooth(values))))
+    return out
 
 
-def write_png(path: Path | str) -> Path:
-    path = Path(path)
-    path.write_bytes(render())
+def _fonts(font_dir: Path | None) -> tuple[str, str]:
+    """The regular and semibold family names, after adding Inter's files to matplotlib."""
+    if font_dir is None:
+        return "DejaVu Sans", "DejaVu Sans"
+    from matplotlib import font_manager
+
+    found = []
+    for name in FONT_FILES:
+        hits = sorted(font_dir.rglob(name))
+        if not hits:
+            raise FileNotFoundError(f"{name} is not under {font_dir}")
+        font_manager.fontManager.addfont(str(hits[0]))
+        found.append(font_manager.FontProperties(fname=str(hits[0])).get_name())
+    return found[0], found[1]
+
+
+def fit(fig: object, text: object, width_px: float, smallest: float = 10.0) -> float:
+    """Shrink ``text`` until it is at most ``width_px`` wide; returns its font size."""
+    renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    size = text.get_fontsize()  # type: ignore[attr-defined]
+    while text.get_window_extent(renderer).width > width_px and size > smallest:  # type: ignore[attr-defined]
+        size -= 0.5
+        text.set_fontsize(size)  # type: ignore[attr-defined]
+    return size
+
+
+def draw(
+    path: Path,
+    lines: list[Ridge],
+    start: date,
+    with_text: bool,
+    font_dir: Path | None = None,
+    caption: str = "",
+    source: str = "",
+) -> Path:
+    """Write the cover (``with_text``: name, caption, source line) as a 1600 x 800 PNG."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    regular, semibold = _fonts(font_dir)
+    fig = plt.figure(figsize=(WIDTH / DPI, HEIGHT / DPI), dpi=DPI, facecolor=GROUND)
+    box = [0.05, 0.13, 0.90, 0.60] if with_text else [0.04, 0.07, 0.92, 0.86]
+    ax = fig.add_axes(box)
+    ax.set_facecolor(GROUND)
+    ax.axis("off")
+    days = max((len(r.values) for r in lines), default=1)
+    end = start + timedelta(days=days - 1)
+    for year in range(start.year, end.year + 1):
+        a, b = date(year, 10, 1), date(year, 10, 31)
+        if b < start or a > end:
+            continue
+        ax.axvspan((max(a, start) - start).days, (min(b, end) - start).days, color=SOFT,
+                   alpha=0.16, linewidth=0, zorder=0)  # fmt: skip
+    gap, lift = 1.0, 2.6  # a ridge rises up to 2.6 gaps above its baseline
+    n = len(lines)
+    for i, r in enumerate(lines):
+        base = (n - 1 - i) * gap
+        xs = [d for d, v in enumerate(r.values) if v is not None]
+        ys = [base + r.values[d] * lift for d in xs]  # type: ignore[operator]
+        if not xs:
+            continue
+        z = 2 * i + 1
+        ax.fill_between(xs, base, ys, color=GROUND, linewidth=0, zorder=z)
+        ax.plot(xs, ys, color=INK, linewidth=1.05, zorder=z + 1, solid_joinstyle="round")
+        ax.plot([xs[0], xs[-1]], [base, base], color=SOFT, linewidth=0.6, zorder=z + 1)
+    ax.set_xlim(0, days - 1)
+    ax.set_ylim(-0.2, (n - 1) * gap + lift + 0.1)
+    if with_text:
+        fig.text(0.05, 0.885, "CancerPulse", fontsize=44, color=INK, fontfamily=semibold,
+                 va="center")  # fmt: skip
+        line = fig.text(0.05, 0.80, caption, fontsize=17, color=GREY, fontfamily=regular,
+                        va="center")  # fmt: skip
+        fit(fig, line, 0.90 * WIDTH)
+        fig.text(0.05, 0.045, source, fontsize=12.5, color=SOFT, fontfamily=regular,
+                 va="center")  # fmt: skip
+        for year in range(start.year + 1, end.year + 1):
+            x = box[0] + box[2] * (date(year, 1, 1) - start).days / (days - 1)
+            fig.text(x, 0.105, str(year), fontsize=11, color=GREY, fontfamily=regular,
+                     ha="center", va="center")  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=DPI, facecolor=GROUND, metadata={"Software": None})
+    plt.close(fig)
     return path
-
-
-def png_size(path: Path | str) -> tuple[int, int]:
-    """Width and height from a PNG file's header."""
-    data = Path(path).read_bytes()[:24]
-    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
-        raise ValueError(f"{path} is not a PNG file")
-    return struct.unpack(">II", data[16:24])
-
-
-if __name__ == "__main__":  # pragma: no cover
-    write_png(sys.argv[1] if len(sys.argv) > 1 else TRACKED)

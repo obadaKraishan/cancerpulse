@@ -7,13 +7,16 @@ values and the rules of the release. Returns a list of problems (empty when all 
 - a series' rows cover every day from its first day to its last, and nothing else;
 - views are never negative; dates stay inside the span (country rows from 2023-02-06);
 - the country table holds no row below the release threshold (90), no zero and no empty count;
+- ``totals_daily`` has a row for every day of every series' span in its Wikipedia, except the
+  days listed in ``data/known_gaps.csv`` (where the source lists none); a listed gap has no row;
 - every row of the small tables, and a spread sample of the large ones, passes its model;
 - no table or column holds people.
 """
 
 from __future__ import annotations
 
-from datetime import date
+import csv
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +58,48 @@ def _models(name: str, table: pa.Table, sample: int) -> list[str]:
     return problems
 
 
-def check(tables_dir: Path, end: date, sample: int = 2000) -> dict[str, Any]:
+def read_known_gaps(path: Path | None) -> set[tuple[str, str, date]]:
+    """``(table, project, day)`` where the source lists no row (``data/known_gaps.csv``)."""
+    if path is None or not path.exists():
+        return set()
+    with path.open(newline="", encoding="utf-8") as fh:
+        return {(r["table"], r["project"], date.fromisoformat(r["date"]))
+                for r in csv.DictReader(fh)}  # fmt: skip
+
+
+def totals_coverage(
+    series: pa.Table, totals: pa.Table, gaps: set[tuple[str, str, date]]
+) -> list[str]:
+    """Days of a series' span without a total for its Wikipedia (the denominator), other than
+    the known gaps; and known gaps that do have a row."""
+    days: dict[str, set[date]] = {}
+    for d, p in zip(totals["date"].to_pylist(), totals["project"].to_pylist(), strict=True):
+        days.setdefault(p, set()).add(d)
+    allowed = {(p, d) for t, p, d in gaps if t == "totals_daily"}
+    problems, missing = [], 0
+    for s in series.to_pylist():
+        if not s["first_day"] or not s["last_day"]:
+            continue
+        have = days.get(s["project"], set())
+        n = (s["last_day"] - s["first_day"]).days + 1
+        for i in range(n):
+            d = s["first_day"] + timedelta(days=i)
+            if d not in have and (s["project"], d) not in allowed:
+                missing += 1
+                if missing <= 3:
+                    problems.append(f"totals_daily: no total for {s['project']} on {d}, a day of "
+                                    f"series {s['qid']}")  # fmt: skip
+    if missing > 3:
+        problems.append(f"totals_daily: {missing} series-days without a total in all")
+    for p, d in sorted(allowed):
+        if d in days.get(p, set()):
+            problems.append(f"known_gaps: {p} on {d} is listed as a gap but has a total")
+    return problems
+
+
+def check(
+    tables_dir: Path, end: date, sample: int = 2000, known_gaps: Path | None = None
+) -> dict[str, Any]:
     problems: list[str] = []
     t: dict[str, pa.Table] = {}
     for name in TABLES:
@@ -73,7 +117,8 @@ def check(tables_dir: Path, end: date, sample: int = 2000) -> dict[str, Any]:
     for extra in sorted(p.stem for p in tables_dir.glob("*.parquet")):
         if extra not in TABLES:
             problems.append(f"{extra}: not a release table")
-    if problems and any(p.endswith("missing") for p in problems):
+    if any(p.endswith(("missing", "schema differs from the release schema")) for p in problems):
+        # The rules below read the release columns: a table without them stops here.
         return {"problems": problems, "rows": {k: v.num_rows for k, v in t.items()}}
 
     for name, table in t.items():
@@ -131,6 +176,10 @@ def check(tables_dir: Path, end: date, sample: int = 2000) -> dict[str, Any]:
     totals_projects = set(t["totals_daily"]["project"].to_pylist())
     if {p for _, p in pairs} - totals_projects:
         problems.append("totals_daily: Wikipedias of the series without totals")
+    problems += totals_coverage(series, t["totals_daily"], read_known_gaps(known_gaps))
+    auto = t["totals_daily"]["views_automated"]
+    if auto.null_count < auto.length() and pc.min(auto).as_py() < 0:
+        problems.append("totals_daily: negative automated counts")
     for e in t["calendar"]["topics"].to_pylist():
         if set(q for q in (e or "").split("|") if q) - topics:
             problems.append("calendar: a topic that is not in topics")

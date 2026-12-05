@@ -19,8 +19,10 @@ from typing import Any
 from cancerpulse import (
     __version__,
     backfill,
+    breaks,
     calendar_build,
     country,
+    cover,
     events,
     pilot,
     release,
@@ -50,6 +52,8 @@ MIN_INTERVAL = 1.05  # seconds between request starts: at most about 57 requests
 ENV_SINCE = "CANCERPULSE_SINCE"
 #: A session's caps, as the maintainer approved them (gitignored; the defaults apply without it).
 CAPS_FILE = Path("data") / "interim" / "session_caps.json"
+#: Days where a source lists no row, checked by ``validate`` and named in the card.
+KNOWN_GAPS = Path("data") / "known_gaps.csv"
 
 Say = Callable[[str], None]
 
@@ -85,6 +89,13 @@ def make_client(args: argparse.Namespace, session: Any = None) -> WikimediaClien
     root = Path(args.root)
     log = usage_log(root)
     caps = session_caps(root)
+    # A command's own caps (the weekly job's) replace the session's.
+    if getattr(args, "cap_analytics", None) is not None:
+        caps["caps"] = {**caps["caps"], "analytics": args.cap_analytics}
+    if getattr(args, "cap_action", None) is not None:
+        caps["groups"] = {**caps["groups"], "action": (("action", "wikidata"), args.cap_action)}
+    if getattr(args, "max_bytes", None) is not None:
+        caps["max_bytes"] = args.max_bytes
     budget = Budget.from_log(
         log.rows(),
         args.since,
@@ -461,7 +472,8 @@ def cmd_tables(args: argparse.Namespace, say: Say, session: Any = None) -> int:
 def cmd_validate(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Check the built tables; exit 1 when a problem is found."""
     root = Path(args.root)
-    result = validate.check(build_dir(root) / "tables", date.fromisoformat(args.end))
+    result = validate.check(build_dir(root) / "tables", date.fromisoformat(args.end),
+                            known_gaps=root / KNOWN_GAPS)  # fmt: skip
     (build_dir(root) / "tables" / "validate.json").write_text(
         json.dumps(result, indent=1) + "\n", encoding="utf-8"
     )
@@ -476,132 +488,172 @@ def _json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def pack_facts(root: Path, topic_dir: Path, end: date) -> dict[str, Any]:
+def pack_facts(root: Path, topic_dir: Path, end: date, draft: bool = True) -> dict[str, Any]:
     """What the card says about this build, from the run's own summaries (counts only)."""
     build = build_dir(root)
     counts = _json(topic_dir / "review_counts.json") or {}
-    kinds = counts.get("topics", {})
     answers = counts.get("answers", {})
-    renames = _json(build / "renames" / "summary.json") or {}
     cov = _json(build / "country" / f"coverage_{topic_dir.name}.json") or {}
     cal = _json(build / "calendar_notes.json") or {}
-    sh = _json(build / "shift_2026-06-20.json") or {}
-    both = sh.get("sum_of_wikipedias_with_both_agents", {})
+    titles = _json(build / "backfill" / "titles.json") or {}
+    states = {(x["qid"], x["project"]): x["state"] for x in titles.get("not_articles", [])}
     series = review.read_series(topic_dir / "series.csv")
+    kept, left = tables.released(series, build)
+    kept_qids = {s["qid"] for s in kept}
+    labels = {t.qid: t.en_title or t.label_en or "" for t in topics.read_topics(
+        topic_dir / "topics.csv")}  # fmt: skip
+    without = []
+    for qid in sorted({s["qid"] for s in series} - kept_qids, key=lambda q: int(q[1:])):
+        why = sorted({states.get((s["qid"], s["project"]), "not a language edition")
+                      for s in series if s["qid"] == qid})  # fmt: skip
+        words = {"redirect": "its article is a redirect", "missing": "its article is missing"}
+        reason = " or ".join(words.get(w, w) for w in why)
+        without.append((qid, f"{labels.get(qid, '')}: {reason}"))
     seed_keep, seed_drop = answers.get("seed:keep", 0), answers.get("seed:drop", 0)
-    topic_sum = sh.get("topic_series_sum", {}).get("all_core", {})
+    by_kind_year = cal.get("by_kind_year", {})
+    months = {y: by_kind_year.get(f"awareness_month:{y}", 0) for y in (2025, 2026)}
+    fda = cal.get("fda", {}).get("by_page", {})
+    sums = {}
+    for day in breaks.DATES:
+        sh = _json(build / f"shift_{day}.json") or {}
+        both = sh.get("sum_of_wikipedias_with_both_agents", {}).get("user", {})
+        if "step_net_of_season" in both:
+            sums[day] = both["step_net_of_season"]
+    gaps = sorted((p, d.isoformat()) for t, p, d in validate.read_known_gaps(root / KNOWN_GAPS)
+                  if t == "totals_daily")  # fmt: skip
+    citation = (
+        f"Kraishan, O. (2026). *CancerPulse: daily public attention to cancers, screening tests "
+        f"and treatments on Wikipedia* [Data set]. Hugging Face. {release.HF_URL}. "
+        "See also `CITATION.cff`."
+    )
     return {
-        "kinds": ", ".join(f"{n:,} {k}" for k, n in kinds.items()),
-        "topics": counts.get("topics_all"),
-        "series": f"{len(series):,}",
-        "wikipedias": len({s["project"] for s in series}),
+        "draft": draft,
+        "frozen": counts.get("topics_all"),
         "review": (
             f"of the {seed_keep + seed_drop} seed rows, {seed_keep} kept and {seed_drop} "
             f"dropped; {answers.get('prevention:keep', 0)} vaccines added; the "
             f"{answers.get('exclusion:keep', 0)} exclusions confirmed; "
             f"{answers.get('doubtful:drop', 0)} doubtful items excluded"
         ),
-        "renames": (
-            f"{renames.get('late_series', 0):,} series start late; "
-            f"{renames.get('checked', 0):,} checked, {renames.get('renamed', 0):,} "
-            "renamed and joined"
-        )
-        if renames
-        else "not yet checked",
+        "topics_without_series": without,
+        "left_out": {
+            **left,
+            "redirect": sum(1 for v in states.values() if v == "redirect"),
+            "missing": sum(1 for v in states.values() if v == "missing"),
+        },
         "country": (
             f"Over {cov.get('days_with_file', 0):,} days, "
             f"{cov.get('series_with_any_row_ever', 0):,} of the "
-            f"{cov.get('series_in_set', 0):,} series of topic set v1 ever had a country "
+            f"{cov.get('series_in_set', 0):,} series of the topic set ever had a country "
             "row; on a median day "
             f"{cov.get('series_with_a_row_per_day', {}).get('median', 0):,} did."
         )
         if cov
         else "",
-        "calendar": (
-            f"{cal.get('by_kind', {}).get('awareness_month', 0)} US awareness months "
-            "(presidential proclamations), "
-            f"{cal.get('by_kind', {}).get('guideline', 0)} USPSTF final "
-            f"recommendations on cancer and {cal.get('by_kind', {}).get('approval', 0)} "
-            "FDA oncology approval notices, each with its source; dates, names and "
-            "links only."
-        )
-        if cal
-        else "",
-        "shift": (
-            f"Across the 23 core Wikipedias the median daily `user` views of the 28 days "
-            f"from 2026-06-20 were {both.get('user', {}).get('step', 0):.3f} times those "
-            f"of the 28 days before ({both.get('user', {}).get('step_year_before', 0):.3f} "
-            "a year earlier); for this dataset's articles together, "
-            f"{topic_sum.get('step', 0):.3f} ({topic_sum.get('step_year_before', 0):.3f} a "
-            "year earlier). No sharp break shows on the day."
-        )
-        if both
-        else "",
-        "open_points": "\n".join(f"{i}. {t}" for i, t in enumerate(OPEN_POINTS, start=1)),
+        "calendar": {
+            "read": "2026-12-04",
+            "text": (
+                f"{cal.get('by_kind', {}).get('awareness_month', 0)} US awareness months, "
+                f"{cal.get('by_kind', {}).get('guideline', 0)} USPSTF final recommendations on "
+                f"cancer and {cal.get('by_kind', {}).get('approval', 0)} FDA oncology approval "
+                "notices, each with its source; dates, names and links only. **Awareness months "
+                "come only from presidential proclamations**: there is none in 2026 and "
+                f"{months[2025]} in 2025 ({months[2026]} in 2026). A month is still observed "
+                "without a proclamation, so its absence here is not the absence of the "
+                "observance. FDA's notices from 2023-01-19 come from FDA's page; earlier ones "
+                "from copies of FDA's own pages, a Wayback Machine capture of 2023-01-21 "
+                f"({fda.get('fda_wayback_onc_20230121.html', 0)} events), FDA's Archive-It "
+                f"capture of 2020-12-19 ({fda.get('fda_archive_2017_2022.html', 0)}) and the "
+                f"2017 Wayback capture FDA links ({fda.get('fda_archive_2006_2016.html', 0)}); "
+                "`read_from` names each capture with its time. FDA's former page listed "
+                f"hematology approvals too: {cal.get('without_topic', 0)} events link to no "
+                "topic and are kept as listed. The calendar is refreshed in maintenance "
+                "sessions, not by the weekly update; recurring observances from a US federal "
+                "list wait for a later version."
+            ),
+        },
+        "break_sums": sums,
+        "gaps": gaps,
+        "citation": citation,
     }
 
 
-OPEN_POINTS = (
-    "The country files' README says rows with more than 90 views are released; the files hold "
-    "rows of exactly 90. The table keeps them as published.",
-    "FDA notices from 2015 to 2016 and from 2020 to January 2023 were read from Wayback Machine "
-    "captures of FDA's own page (FDA's page links the first), and 2017 to 2020 from FDA's "
-    "Archive-It collection; `read_from` names the copy.",
-    "Country files missing: 2026-11-08 (empty when published) and the days after the latest "
-    "file read.",
-    "Calendar topics are linked by matching names; FDA's former page also lists blood-disorder "
-    "approvals, which link to no topic.",
-    "From 2026-07-24, 66 English cells of the country files hold two page ids for one item on "
-    "one day; both rows are kept as published (`page_id`), never added.",
-    "61 series whose Wikidata sitelink led to a redirect (42) or to no page (19) on 2026-12-04 "
-    "are left out; 6 topics thus have no series and are not in `topics`.",
-    "Rename checks covered 232 of the 2,654 series that start late (the 23 core Wikipedias "
-    "first, most-read first) within 500 calls; the rest are flagged `rename_checked = 0`.",
-    "The Hugging Face name `obadakr/cancerpulse` is proposed, not created.",
-)
-
-
 def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
-    """``build`` a pack locally from the tables, or ``check`` one. Nothing is uploaded."""
+    """``build`` a pack locally from the tables, ``check`` one, or prepare its ``kaggle``
+    folder. Nothing is uploaded."""
     root = Path(args.root)
     build = build_dir(root)
     pack = Path(args.pack) if args.pack else build / "release" / args.version
+    assets = root / args.assets
     if args.step == "build":
         topic_dir = root / args.topic_dir
         end = date.fromisoformat(args.end)
+        previous = Path(args.previous) if args.previous else None
         manifest = release.build(
             build / "tables", pack, args.version, end, f"v{topic_dir.name.lstrip('v')}",
-            pack_facts(root, topic_dir, end), root / "CITATION.cff", say=say,
+            pack_facts(root, topic_dir, end, draft=not args.final), root / "CITATION.cff",
+            assets, breaks.rows(build), say=say, previous=previous,
         )  # fmt: skip
         say(
             f"pack {args.version}: {len(manifest['files'])} files, "
             f"{sum(f['bytes'] for f in manifest['files']) / 1e6:,.1f} MB -> {pack}"
         )
-    problems = release.check(pack, raw_dir(root) if args.raw else None)
-    (build / f"release_check_{pack.name}.json").write_text(
-        json.dumps({"pack": pack.name, "problems": problems}, indent=1) + "\n", "utf-8"
-    )
+    if args.step == "kaggle":
+        out = Path(str(pack) + "-kaggle")
+        description = (root / args.kaggle_description).read_text(encoding="utf-8")
+        names = release.kaggle(pack, out, assets / release.KAGGLE_COVER, args.kaggle_owner,
+                               description)  # fmt: skip
+        problems = release.kaggle_check(out, pack, assets / release.KAGGLE_COVER)
+        say(f"Kaggle folder: {len(names)} files -> {out}")
+    else:
+        problems = release.check(pack, raw_dir(root) if args.raw else None, assets, args.final)
+    (build / f"release_check_{pack.name}{'_kaggle' if args.step == 'kaggle' else ''}.json"
+     ).write_text(json.dumps({"pack": pack.name, "problems": problems}, indent=1) + "\n",
+                  "utf-8")  # fmt: skip
     for p in problems:
         say(f"problem: {p}")
     say("release check: " + ("all rules pass" if not problems else f"{len(problems)} PROBLEMS"))
     return 1 if problems else 0
 
 
+def cmd_cover(args: argparse.Namespace, say: Say, session: Any = None) -> int:
+    """Draw the two covers from the built tables into ``assets/`` (needs matplotlib)."""
+    root = Path(args.root)
+    end = date.fromisoformat(args.end)
+    lines = cover.ridges(build_dir(root) / "tables", backfill.START, end, args.ridges)
+    font_dir = root / args.font_dir
+    assets = root / args.assets
+    caption = (
+        f"Daily views of the {len(lines)} most-read cancer articles in English Wikipedia, "
+        f"July 2015 to {end:%B %Y}, each scaled to its own peak; Octobers shaded"
+    )
+    source = (
+        "Source: Wikimedia Analytics API (page views, CC0) · CancerPulse, "
+        "huggingface.co/datasets/obadakr/cancerpulse · not medical advice"
+    )
+    cover.draw(assets / release.KAGGLE_COVER, lines, backfill.START, False, font_dir)
+    cover.draw(assets / release.COVER, lines, backfill.START, True, font_dir, caption, source)
+    say(f"covers drawn from {len(lines)} articles: {', '.join(r.name for r in lines)}")
+    return 0
+
+
 def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Fetch the days after the last one stored (``--dry-run``: say what it would fetch)."""
     root = Path(args.root)
     raw = raw_dir(root)
-    series = read_series_list(args.series, None)
+    rows, _ = tables.released(review.read_series(args.series), build_dir(root))
+    series = [backfill.Series(r["qid"], r["project"], r["title"]) for r in rows]
+    core = sorted({r["project"] for r in rows if r.get("core") == "1"})
     through = date.fromisoformat(args.through)
     if args.dry_run:
-        say(json.dumps(update.plan(raw, series, through)))
+        say(json.dumps(update.plan(raw, series, through, core)))
         say("dry run: no request sent")
         return 0
     if in_quiet_window():
         say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
         return 5
     client = make_client(args, session)
-    out = update.run(client, raw, build_dir(root), series, through, say=say)
+    out = update.run(client, raw, build_dir(root), series, through, say=say, core=core)
     say(json.dumps(out))
     say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
     return 0
@@ -735,18 +787,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("release", help="build or check the release pack (nothing uploaded)")
-    p.add_argument("step", choices=["build", "check"])
+    p.add_argument("step", choices=["build", "check", "kaggle"])
     p.add_argument("--version", default="0.1.0")
     p.add_argument("--pack", default=None, help="the pack folder (default: data/build/release)")
     p.add_argument("--topic-dir", default="data/topics/v1")
     p.add_argument("--end", default=None, help="the last day of the span (build)")
     p.add_argument("--raw", action="store_true", help="also check the raw files' names")
+    p.add_argument("--previous", default=None, help="the last version's pack (carry-over)")
+    p.add_argument("--final", action="store_true", help="the card for release (no DRAFT)")
+    p.add_argument("--assets", default="assets", help="the tracked covers")
+    p.add_argument("--kaggle-owner", default="obadakraishan")
+    p.add_argument("--kaggle-description", default="docs/kaggle-description.md")
     p.set_defaults(func=cmd_release)
+
+    p = sub.add_parser("cover", help="draw the covers from the tables (needs matplotlib)")
+    p.add_argument("--end", required=True, help="the last day of the span")
+    p.add_argument("--ridges", type=int, default=cover.RIDGES)
+    p.add_argument("--font-dir", default="data/interim/fonts/Inter-4.1")
+    p.add_argument("--assets", default="assets")
+    p.set_defaults(func=cmd_cover)
 
     p = sub.add_parser("update", help="fetch the days after the last one stored")
     p.add_argument("--series", default="data/topics/v1/series.csv")
     p.add_argument("--through", required=True, help="the last full day to fetch")
     p.add_argument("--dry-run", action="store_true", help="say what it would fetch; no requests")
+    p.add_argument("--cap-analytics", type=int, default=None, help="Analytics calls at most")
+    p.add_argument("--cap-action", type=int, default=None, help="Action API calls at most")
+    p.add_argument("--max-bytes", type=int, default=None, help="bytes received at most")
     p.set_defaults(func=cmd_update)
 
     p = sub.add_parser("renames", help="rename checks for late series, within a call cap")

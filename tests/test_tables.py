@@ -49,6 +49,8 @@ def world(tmp_path, monkeypatch):
     for p in ("en.wikipedia", "de.wikipedia"):
         backfill.write_gz(backfill.totals_path(raw, START, END, p),
                           {"status": 200, "body": {"items": items([(d, 100) for d in range(1, 11)])}})  # fmt: skip
+    backfill.write_gz(backfill.totals_path(raw, START, END, "en.wikipedia", "automated"),
+                      {"status": 200, "body": {"items": items([(d, 30) for d in range(3, 11)])}})  # fmt: skip
     tsv = tmp_path / "dp"
     tsv.mkdir()
     (tsv / "2015-07-05.tsv").write_text(
@@ -91,13 +93,18 @@ def test_build_and_validate(world):
         False,
     )
     de = series[("Q1", "de.wikipedia")]
-    assert (de["first_day"], de["renamed"], de["old_titles"], de["total_views"]) == (
+    assert (de["first_day"], de["rename_check"], de["old_titles"], de["total_views"]) == (
         date(2015, 7, 2),
-        True,
+        "renamed",
         "Mammakarzinom",
         8,
     )
     assert series[("Q2", "en.wikipedia")]["status"] == 404
+    assert en["rename_check"] == "not_late"
+    totals = pq.read_table(build / "tables" / "totals_daily.parquet").to_pylist()
+    auto = {(r["project"], r["date"].day): r["views_automated"] for r in totals}
+    assert auto[("en.wikipedia", 2)] is None and auto[("en.wikipedia", 3)] == 30
+    assert auto[("de.wikipedia", 5)] is None
     lang = pq.read_table(build / "tables" / "views_language_daily.parquet")
     en_rows = [r for r in lang.to_pylist() if r["project"] == "en.wikipedia"]
     assert [r["views"] for r in en_rows] == [10, 0, 0, 0, 7, 0, 0, 0, 0, 0]
@@ -141,15 +148,21 @@ def test_row_models_refuse_bad_rows():
     with pytest.raises(ValidationError):
         schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
                          first_day=START, last_day=END, rows=3, total_views=1,
-                         late_start=False, rename_checked=False, renamed=False)  # fmt: skip
+                         late_start=False, rename_check="not_late")  # fmt: skip
     with pytest.raises(ValidationError):
         schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=404,
                          first_day=START, last_day=END, rows=10, total_views=1,
-                         late_start=False, rename_checked=False, renamed=False)  # fmt: skip
+                         late_start=False, rename_check="not_late")  # fmt: skip
     with pytest.raises(ValidationError):
         schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
                          first_day=START, last_day=END, rows=10, total_views=1,
-                         late_start=False, rename_checked=False, renamed=True)  # fmt: skip
+                         late_start=False, rename_check="renamed")  # fmt: skip
+    with pytest.raises(ValidationError, match="not 'not_late'"):
+        schema.SeriesRow(qid="Q1", project="en.wikipedia", title="t", core=True, status=200,
+                         first_day=START, last_day=END, rows=10, total_views=1,
+                         late_start=True, rename_check="not_late")  # fmt: skip
+    with pytest.raises(ValidationError):
+        schema.TotalsDay(date=END, project="en.wikipedia", views=1, views_automated=-1)
     with pytest.raises(ValidationError):
         schema.LanguageDay(date=END, qid="Q1", project="en.wikipedia", views=-1, extra=1)
     with pytest.raises(ValidationError):
@@ -194,3 +207,30 @@ def test_projects_that_are_not_language_editions_are_left_out(world):
     assert left == {"not_articles": 0, "not_language_editions": 1}
     counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
     assert counts["series_left_out_not_language_editions"] == 1 and counts["series"] == 3
+
+
+@pytest.mark.parametrize(
+    ("found", "joins", "late", "want"),
+    [
+        ("renamed", ["x"], True, "renamed"),
+        ("no_redirect", [], True, "no_rename_found"),
+        ("no_move_found", [], True, "no_rename_found"),
+        ("new_page", [], True, "new_page"),
+        (None, [], True, "not_checked"),
+        (None, [], False, "not_late"),
+        (None, ["x"], False, "renamed"),
+    ],
+)
+def test_rename_check_values(found, joins, late, want):
+    assert tables.rename_check(found, joins, late) == want
+
+
+def test_renames_json_with_outcomes(tmp_path):
+    path = tmp_path / "renames.json"
+    path.write_text(json.dumps({"checked": [["Q1", "en.wikipedia", "new_page"],
+                                            ["Q2", "en.wikipedia"]], "joins": []}))  # fmt: skip
+    got = tables.read_renames(path, tmp_path)
+    assert got.checked == {
+        ("Q1", "en.wikipedia"): "new_page",
+        ("Q2", "en.wikipedia"): "no_redirect",
+    }

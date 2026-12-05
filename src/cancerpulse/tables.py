@@ -28,7 +28,7 @@ import pyarrow.parquet as pq
 from cancerpulse import backfill, country
 from cancerpulse.events import read_events
 from cancerpulse.review import read_series
-from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD
+from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD, RENAME_OUTCOMES
 from cancerpulse.topics import read_topics
 
 LATE_AFTER = backfill.START + timedelta(days=backfill.LATE_START_DAYS)
@@ -53,17 +53,22 @@ class Rename:
 
 @dataclass
 class Renames:
-    checked: set[tuple[str, str]] = field(default_factory=set)
+    #: Each series checked and its finding (``renames.check``'s outcome).
+    checked: dict[tuple[str, str], str] = field(default_factory=dict)
     joins: dict[tuple[str, str], list[Rename]] = field(default_factory=dict)
 
 
 def read_renames(path: Path | None, raw: Path) -> Renames:
-    """``renames.json``: ``{"checked": [[qid, project], ...], "joins": [{"qid", "project",
-    "old_title", "moved", "path"}, ...]}`` (paths relative to ``raw``)."""
+    """``renames.json``: ``{"checked": [[qid, project, outcome], ...], "joins": [{"qid",
+    "project", "old_title", "moved", "path"}, ...]}`` (paths relative to ``raw``). An entry
+    without an outcome (an earlier format) counts as checked with no rename found."""
     if path is None or not path.exists():
         return Renames()
     data = json.loads(path.read_text(encoding="utf-8"))
-    out = Renames(checked={(q, p) for q, p in data.get("checked", [])})
+    out = Renames(
+        checked={(c[0], c[1]): (c[2] if len(c) > 2 else "no_redirect")
+                 for c in data.get("checked", [])}
+    )  # fmt: skip
     for j in data.get("joins", []):
         out.joins.setdefault((j["qid"], j["project"]), []).append(
             Rename(j["old_title"], date.fromisoformat(j["moved"]), raw / j["path"])
@@ -81,6 +86,16 @@ def joined_values(values: dict[date, int], renames: list[Rename]) -> dict[date, 
         for d, v in backfill.series_values(backfill.read_record(r.path)).items():
             out[d] = out.get(d, 0) + v
     return out
+
+
+def rename_check(found: str | None, joins: list[Rename], late_start: bool) -> str:
+    """The series' ``rename_check``: the finding if it was checked; otherwise ``not_late`` for a
+    series that starts by 2015-07-31 and ``not_checked`` for one that starts later."""
+    if joins:
+        return "renamed"
+    if found is not None:
+        return RENAME_OUTCOMES.get(found, "no_rename_found")
+    return "not_checked" if late_start else "not_late"
 
 
 def daily_rows(values: dict[date, int], end: date) -> tuple[date | None, list[int]]:
@@ -149,8 +164,8 @@ def build_language(
                     "last_day": end if views else None, "rows": len(views),
                     "total_views": sum(views),
                     "late_start": bool(first and first > LATE_AFTER),
-                    "rename_checked": key in renames.checked or bool(joins),
-                    "renamed": bool(joins),
+                    "rename_check": rename_check(renames.checked.get(key), joins,
+                                                 bool(first and first > LATE_AFTER)),
                     "old_titles": "|".join(sorted({r.old_title for r in joins})),
                 }
             )  # fmt: skip
@@ -165,18 +180,26 @@ def build_language(
 def build_totals(
     raw: Path, projects: list[str], windows: list[tuple[date, date]], end: date
 ) -> pa.Table:
-    dates, names, views = [], [], []
+    """Each Wikipedia's daily ``user`` totals, with its ``automated`` totals where they were
+    fetched (the core Wikipedias). A day the API did not list is no row, never a zero."""
+    dates, names, views, automated = [], [], [], []
     for project in projects:
         values, _, reach = backfill.merged_values(
             raw, windows, lambda a, b, p=project: backfill.totals_path(raw, a, b, p)
         )
         if reach is None or reach < end:
             raise FileNotFoundError(f"no totals up to {end} for {project}: run the totals first")
+        auto, _, _ = backfill.merged_values(
+            raw, windows,
+            lambda a, b, p=project: backfill.totals_path(raw, a, b, p, "automated"),
+        )  # fmt: skip
         for d, v in sorted((d, v) for d, v in values.items() if d <= end):
             dates.append(d)
             names.append(project)
             views.append(v)
-    return pa.table({"date": dates, "project": names, "views": views}, schema=ARROW["totals_daily"])
+            automated.append(auto.get(d))
+    return pa.table({"date": dates, "project": names, "views": views,
+                     "views_automated": automated}, schema=ARROW["totals_daily"])  # fmt: skip
 
 
 def build_country(extract_dir: Path, pairs: set[tuple[str, str]]) -> pa.Table:

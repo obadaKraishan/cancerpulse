@@ -1,89 +1,345 @@
 from __future__ import annotations
 
+import gzip
 import json
+import shutil
+import struct
+import zlib
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
-from cancerpulse import cover, release, tables
+from cancerpulse import breaks, release, starthere, tables
 from tests.test_tables import END, START, world  # noqa: F401 - the fixture
 
-FACTS = {"kinds": "1 cancer, 1 screening", "topics": 2, "series": "3", "wikipedias": 2,
-         "review": "1 kept, 0 changed, 0 dropped", "renames": "1 checked", "country": "",
-         "calendar": "", "shift": "", "open_points": "1. none"}  # fmt: skip
+FACTS = {
+    "draft": True, "frozen": 3, "review": "1 kept, 0 dropped",
+    "topics_without_series": [("Q3", "x: its article is a redirect")],
+    "left_out": {"not_articles": 1, "redirect": 1, "missing": 0, "not_language_editions": 0},
+    "country": "", "calendar": {"read": "2026-12-04", "text": "one month."},
+    "break_sums": {"2026-06-20": 0.97}, "gaps": [("bs.wikipedia", "2021-10-17")],
+    "citation": "Kraishan, O. (2026). CancerPulse.",
+}  # fmt: skip
+
+
+def png(width: int, height: int, shade: int = 240) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    raw = b"".join(b"\x00" + bytes([shade]) * 3 * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))  # fmt: skip
+
+
+def break_rows():
+    out = []
+    for day in breaks.DATES:
+        for p, step in (("ca.wikipedia", 0.6), ("en.wikipedia", 0.98)):
+            out.append({"date": day, "change": "c", "sources": "https://x", "project": p,
+                        "totals_step": step, "totals_step_year_before": 1.0,
+                        "totals_step_net_of_season": step, "topic_series_step": 0.5,
+                        "topic_series_step_year_before": 1.0,
+                        "topic_series_step_net_of_season": 0.5,
+                        "automated_share_before": 0.2, "automated_share_after": 0.3})  # fmt: skip
+    return out
 
 
 @pytest.fixture
-def pack(world, tmp_path):  # noqa: F811
+def assets(tmp_path):
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    (folder / release.COVER).write_bytes(png(1600, 800))
+    (folder / release.KAGGLE_COVER).write_bytes(png(1600, 800, 200))
+    return folder
+
+
+@pytest.fixture
+def made(world, tmp_path, assets):  # noqa: F811
     raw, build, topic_dir, cal = world
     tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
     citation = tmp_path / "CITATION.cff"
     citation.write_text("cff-version: 1.2.0\n")
-    out = build / "release" / "0.1.0"
-    manifest = release.build(build / "tables", out, "0.1.0", END, "v1", FACTS, citation,
-                             say=lambda m: None, sample_days=5)  # fmt: skip
-    return out, manifest, raw
+
+    def make(name="0.1.0", previous=None, facts=FACTS, version=None):
+        out = build / "release" / name
+        manifest = release.build(build / "tables", out, version or name, END, "v1", facts, citation,
+                                 assets, break_rows(), say=lambda m: None, previous=previous)  # fmt: skip
+        return out, manifest
+
+    return make, raw, assets
+
+
+@pytest.fixture
+def pack(made):
+    make, raw, assets = made
+    out, manifest = make()
+    return out, manifest, raw, assets
 
 
 def test_pack_is_complete_and_passes_the_check(pack):
-    out, manifest, raw = pack
+    out, manifest, raw, assets = pack
     paths = {f["path"] for f in manifest["files"]}
-    assert {"README.md", "LICENSES.md", "CITATION.cff", "fields.csv", "cover.png",
-            "00_start_here.csv", "00_start_here.xlsx", "data/topics.parquet",
-            "csv/views_language_daily_2015.csv",
-            "data/views_language_daily_2015.parquet"} <= paths  # fmt: skip
-    assert manifest["draft"] is True and manifest["country_release_threshold"] == 90
-    assert release.check(out, raw) == []
+    assert {"00_start_here.csv", "00_start_here.xlsx", "fields.csv", "known_breaks.csv",
+            "LICENSES.md", "CITATION.cff", "cancerpulse_cover.png", "data/topics.parquet",
+            "data/views_language_daily_2015.parquet", "data/totals_daily.parquet",
+            "csv/topics.csv", "csv/views_language_daily/views_language_daily-2015.csv.gz",
+            "csv/totals_daily/totals_daily-2015.csv.gz",
+            "csv/views_country_daily/views_country_daily-2015.csv.gz"} <= paths  # fmt: skip
+    assert "README.md" not in paths and "manifest.json" not in paths
+    assert manifest["country_release_threshold"] == 90 and manifest["carried_over"] == 0
+    assert all("content_sha256" in f for f in manifest["files"] if f["table"])
+    assert release.check(out, raw, assets) == []
     card = (out / "README.md").read_text()
     assert card.startswith("---\nlicense: cc0-1.0")
-    assert "Not medical advice" in card and "DRAFT" in card
+    assert "Not medical advice" in card and "DRAFT" in card and "default: true" in card
+    assert "Q3 (x: its article is a redirect)" in card and "bs" in card
     start = (out / "00_start_here.csv").read_text().splitlines()
-    assert start[0].replace('"', "").startswith("qid,kind,name,wikipedias,few_wikipedias,views_all")
+    assert start[0] == ",".join(n for n, *_ in starthere.COLUMNS)
+    assert len(start) - 1 == 2 * 1  # two topics, one month (July 2015)
+    with gzip.open(out / "csv/totals_daily/totals_daily-2015.csv.gz", "rt") as fh:
+        assert fh.readline().strip() == "date,project,views,views_automated"
 
 
-def test_check_finds_broken_rules(pack):
-    out, _manifest, _raw = pack
-    (out / "README.md").write_text("no notice here", encoding="utf-8")
-    (out / "data" / "Breast cancer.parquet").write_bytes(b"x")
-    (out / "csv" / "calendar.csv").write_text("a\n")
-    problems = " ".join(release.check(out))
-    assert "not marked DRAFT" in problems
-    assert "Not medical advice" in problems
-    assert "Breast cancer.parquet: not in the manifest" in problems
-    assert "csv/calendar.csv: size or SHA-256 differs" in problems
-    assert "90-view threshold" in problems
+def test_the_same_rows_give_the_same_bytes(made):
+    make, _, _ = made
+    first, a = make("0.1.0")
+    again, b = make("0.1.0-again", version="0.1.0")
+    assert (first / "README.md").read_bytes() == (again / "README.md").read_bytes()
+    assert [(f["path"], f["sha256"]) for f in a["files"]] == [
+        (f["path"], f["sha256"]) for f in b["files"]
+    ]
+    with gzip.open(
+        made[0]("0.1.0-third")[0] / "csv/views_language_daily/views_language_daily-2015.csv.gz",
+        "rb",
+    ) as fh:
+        assert fh.read().startswith(b"date,qid,project,views\n")
+
+
+def test_a_later_version_carries_over_unchanged_files(made):
+    make, _, _ = made
+    first, _ = make("0.1.0")
+    _, m = make("0.1.1", previous=first)
+    data_files = [f for f in m["files"] if "content_sha256" in f]
+    assert m["carried_over"] == len(data_files) and m["previous_version"] == "0.1.0"
+
+
+def test_a_changed_file_is_written_again(made):
+    make, _, _ = made
+    first, m0 = make("0.1.0")
+    entry = next(f for f in m0["files"] if f["path"] == "csv/topics.csv")
+    manifest = json.loads((first / "manifest.json").read_text())
+    for f in manifest["files"]:
+        if f["path"] == "csv/topics.csv":
+            f["content_sha256"] = "0" * 64
+    (first / "manifest.json").write_text(json.dumps(manifest))
+    _, m = make("0.1.1", previous=first)
+    assert m["carried_over"] == len([f for f in m["files"] if "content_sha256" in f]) - 1
+    assert next(f for f in m["files"] if f["path"] == "csv/topics.csv")["sha256"] == entry["sha256"]
+
+
+def test_a_pack_is_built_once(pack, tmp_path, assets):
+    out, _, _, _ = pack
+    with pytest.raises(FileExistsError):
+        release.build(out, out, "0.1.0", END, "v1", FACTS, tmp_path / "CITATION.cff", assets, [])
 
 
 def test_check_needs_a_manifest(tmp_path):
     assert release.check(tmp_path) == ["manifest.json is missing"]
 
 
-def test_a_pack_is_built_once(pack, tmp_path):
-    out, _, _ = pack
+def _rewrite(path, text):
+    path.write_text(text, encoding="utf-8")
+
+
+def _card(pack, old, new):
+    p = pack / "README.md"
+    _rewrite(p, p.read_text().replace(old, new))
+
+
+def _parquet_rows(pack, rel, change):
+    t = pq.read_table(pack / rel)
+    pq.write_table(change(t), pack / rel)
+
+
+def _set(t, name, value):
+    i = t.column_names.index(name)
+    return t.set_column(
+        i, t.schema.field(i), pa.array([value] * t.num_rows, t.schema.field(i).type)
+    )
+
+
+def _manifest(pack, change):
+    m = json.loads((pack / "manifest.json").read_text())
+    change(m)
+    (pack / "manifest.json").write_text(json.dumps(m))
+
+
+def _drop_file(pack, rel):
+    def change(m):
+        m["files"] = [f for f in m["files"] if f["path"] != rel]
+
+    _manifest(pack, change)
+    (pack / rel).unlink()
+
+
+CHECK_CASES = [
+    ("unlisted file", lambda p: (p / "data" / "Breast cancer.parquet").write_bytes(b"x"),
+     "Breast cancer.parquet: not in the manifest"),
+    ("README missing", lambda p: (p / "README.md").unlink(), "README.md: missing"),
+    ("document missing", lambda p: _drop_file(p, "known_breaks.csv"),
+     "known_breaks.csv: not in the pack"),
+    ("listed but missing", lambda p: (p / "fields.csv").unlink(), "fields.csv: in the manifest but missing"),
+    ("hash", lambda p: (p / "csv" / "calendar.csv").write_text("a\n"),
+     "csv/calendar.csv: size or SHA-256 differs"),
+    ("title name", lambda p: _manifest(p, lambda m: m["files"].append(
+        {**m["files"][0], "path": "csv/Breast_cancer.csv"})) or shutil.copyfile(
+        p / m_path(p), p / "csv/Breast_cancer.csv"), "a file name that is not a table name"),
+    ("people file", lambda p: _manifest(p, lambda m: m["files"].append(
+        {**next(f for f in m["files"] if f["path"] == "csv/topics.csv"),
+         "path": "csv/patients.csv"})) or shutil.copyfile(p / "csv/topics.csv",
+                                                          p / "csv/patients.csv"),
+     "a file about people"),
+    ("parquet rows", lambda p: _parquet_rows(p, "data/topics.parquet", lambda t: t.slice(0, 1)),
+     "data/topics.parquet: 1 rows, the manifest says 2"),
+    ("people column", lambda p: _parquet_rows(p, "data/calendar.parquet",
+                                              lambda t: t.append_column("username", pa.array(["x"]))),
+     "column 'username' is about people"),
+    ("country below 90", lambda p: _parquet_rows(p, "data/views_country_daily.parquet",
+                                                 lambda t: _set(t, "views_dp", 10)),
+     "a country row below 90 views"),
+    ("threshold column", lambda p: _parquet_rows(p, "data/views_country_daily.parquet",
+                                                 lambda t: _set(t, "release_threshold", 1)),
+     "release_threshold is not 90 on every row"),
+    ("csv lines", lambda p: (p / "csv" / "series.csv").write_text("h\n"), "csv/series.csv: 0 CSV lines"),
+    ("table rows", lambda p: _manifest(p, lambda m: m["rows"].update(topics=9)),
+     "topics: 2 rows in Parquet, expected 9"),
+    ("tables", lambda p: _manifest(p, lambda m: m["rows"].update(extra=0)),
+     "not exactly the release tables"),
+    ("excel rows", lambda p: _manifest(p, lambda m: [f.update(rows=2_000_000) for f in m["files"]
+                                                     if f["path"] == "00_start_here.csv"]),
+     "more rows than a spreadsheet holds"),
+    ("draft", lambda p: _card(p, "DRAFT", "draft"), "not marked DRAFT"),
+    ("notice", lambda p: _card(p, "Not medical advice", "no notice"), "'Not medical advice' is not at the top"),
+    ("license", lambda p: _card(p, "license: cc0-1.0", "license: other"), "the license is not cc0-1.0"),
+    ("threshold", lambda p: _card(p, "more than 90", "above 90"), "the 90-view threshold"),
+    ("people", lambda p: _card(p, "collects no people", "is fine"), "no people are collected"),
+    ("how to read", lambda p: _card(p, "R, Python or a database", "tools"), "how to read the daily tables"),
+    ("rule_selected", lambda p: _card(p, "`rule_selected`", "rule"), "rule_selected label is not defined"),
+    ("headings", lambda p: _card(p, "## Known breaks", "## Breaks"), "the headings are not"),
+    ("default", lambda p: _card(p, "default: true", ""), "no default configuration"),
+    ("licenses", lambda p: _rewrite(p / "LICENSES.md", "none"), "LICENSES.md: CC0 1.0"),
+    ("fields threshold", lambda p: _rewrite(p / "fields.csv", "x"), "fields.csv: the country threshold"),
+    ("fields rule", lambda p: _rewrite(p / "fields.csv", "release threshold (90 views 90 or more"),
+     "fields.csv: the rule_selected label"),
+    ("fields start", lambda p: _rewrite(p / "fields.csv", "release threshold (90 views 90 or more rule_selected ("),
+     "a start-here column is not explained"),
+    ("breaks columns", lambda p: _rewrite(p / "known_breaks.csv", "a,b\n1,2\n"), "not the known-breaks columns"),
+    ("breaks dates", lambda p: _rewrite(p / "known_breaks.csv", (p / "known_breaks.csv").read_text()
+                                        .replace("2025-03-15", "2025-03-16")), "not every known break"),
+    ("cover size", lambda p: (p / "cancerpulse_cover.png").write_bytes(png(10, 10)), "not 1600 x 800"),
+]  # fmt: skip
+
+
+def m_path(pack):
+    return "csv/topics.csv"
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "message"), CHECK_CASES, ids=[c[0] for c in CHECK_CASES]
+)
+def test_each_check_rule_fails(pack, name, change, message):
+    out, _, _, _ = pack
+    change(out)
+    problems = release.check(out)
+    assert any(message in p for p in problems), problems
+
+
+def test_workbook_rules_fail(pack):
+    from openpyxl import Workbook
+
+    out, _, _, _ = pack
+    wb = Workbook()
+    wb.active.title = "Read me"
+    wb.save(out / "00_start_here.xlsx")
+    problems = " ".join(release.check(out))
+    assert "lacks the threshold or notice" in problems and "no 'Start here'" in problems
+
+
+def test_cover_must_be_the_tracked_file(pack, assets):
+    out, _, _, _ = pack
+    (assets / release.COVER).write_bytes(png(1600, 800, 7))
+    assert any("not the tracked cover" in p for p in release.check(out, assets=assets))
+
+
+def test_final_card_has_no_draft(made):
+    make, _, assets = made
+    out, _ = make("0.1.0", facts={**FACTS, "draft": False})
+    assert release.check(out, assets=assets, final=True) == []
+    assert "still marked DRAFT" in " ".join(release.card_problems("DRAFT", final=True))
+    assert any("not marked DRAFT" in p for p in release.check(out, assets=assets))
+
+
+def test_kaggle_folder(pack, tmp_path):
+    out, manifest, _, assets = pack
+    folder = tmp_path / "k"
+    names = release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
+    assert names[0] == "00_start_here.csv" and "views_language_daily.csv" in names
+    assert release.kaggle_check(folder, out, assets / release.KAGGLE_COVER) == []
+    meta = json.loads((folder / "dataset-metadata.json").read_text())
+    assert meta["id"] == "someone/cancerpulse" and meta["isPrivate"] is True
+    lines = (folder / "views_language_daily.csv").read_text().splitlines()
+    assert (
+        lines[0] == "date,qid,project,views"
+        and len(lines) - 1 == manifest["rows"]["views_language_daily"]
+    )
     with pytest.raises(FileExistsError):
-        release.build(out, out, "0.1.0", END, "v1", FACTS, tmp_path / "CITATION.cff")
+        release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
+    (folder / "dataset-cover-image.png").write_bytes(png(560, 280))
+    (folder / "extra.csv.gz").write_bytes(b"")
+    (folder / "series.csv").write_text("h\n")
+    problems = " ".join(release.kaggle_check(folder, out, assets / release.KAGGLE_COVER))
+    assert "not the tracked Kaggle cover" in problems and "gzipped" in problems
+    assert "differ from the list" in problems and "series.csv has 0 rows" in problems
+
+
+def test_kaggle_start_here_must_come_first(pack, tmp_path):
+    out, _, _, assets = pack
+    folder = tmp_path / "k"
+    release.kaggle(out, folder, assets / release.KAGGLE_COVER, "someone", "About.")
+    (folder / "00_start_here.csv").rename(folder / "zz.csv")
+    assert any(
+        "not first" in p for p in release.kaggle_check(folder, out, assets / release.KAGGLE_COVER)
+    )
 
 
 def test_raw_names_are_ids(tmp_path):
     (tmp_path / "views" / "w" / "en.wikipedia").mkdir(parents=True)
     (tmp_path / "views" / "w" / "en.wikipedia" / "Q1.json.gz").write_bytes(b"")
     assert release.raw_name_problems(tmp_path) == []
-    (tmp_path / "views" / "w" / "en.wikipedia" / "Breast_cancer.json.gz").write_bytes(b"")
-    assert "not named by id" in release.raw_name_problems(tmp_path)[0]
+    for i in range(6):
+        (tmp_path / "views" / "w" / "en.wikipedia" / f"Breast_cancer{i}.json.gz").write_bytes(b"")
+    found = release.raw_name_problems(tmp_path)
+    assert len(found) == 5 and "not named by id" in found[0]
 
 
 def test_fields_cover_every_column():
     rows = release.fields_rows()
-    assert {(r[0], r[1]) for r in rows} >= {("views_country_daily", "views_dp")}
+    assert {(r[0], r[1]) for r in rows} >= {("views_country_daily", "views_dp"),
+                                            ("00_start_here", "views_en"),
+                                            ("known_breaks", "totals_step")}  # fmt: skip
     assert all(r[5] == "CC0 1.0" for r in rows)
 
 
-def test_cover_is_the_tracked_file():
-    assert cover.TRACKED.read_bytes() == cover.render()
-    assert cover.png_size(cover.TRACKED) == (560, 280)
+def test_png_size_refuses_other_files(tmp_path):
+    (tmp_path / "x.png").write_bytes(b"GIF89a" + b"\0" * 30)
+    with pytest.raises(ValueError):
+        release.png_size(tmp_path / "x.png")
 
 
-def test_manifest_lists_hashes(pack):
-    out, manifest, _ = pack
-    on_disk = json.loads((out / "manifest.json").read_text())
-    assert on_disk["files"] == manifest["files"]
-    assert all(len(f["sha256"]) == 64 for f in manifest["files"])
+def test_breaks_text_names_the_lowest():
+    s = breaks.summary(break_rows())
+    text = release.breaks_text({"breaks": s, "break_sums": {"2026-06-20": 0.97}})
+    assert "Catalan 0.60" in text and "0.970 at 2026-06-20" in text
