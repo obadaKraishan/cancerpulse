@@ -1,0 +1,49 @@
+{
+ "answers": {
+  "doubtful:drop": 2,
+  "exclusion:keep": 6,
+  "prevention:keep": 2,
+  "seed:drop": 10,
+  "seed:keep": 37,
+  "seed:later": 32
+ },
+ "topics": {
+  "cancer": 361,
+  "prevention": 2,
+  "screening": 13,
+  "treatment": 22
+ },
+ "topics_all": 398,
+ "series": 5954,
+ "few_wikipedias": 148,
+ "exclusions": 8,
+ "provenance": {
+  "human_written": 359,
+  "llm_drafted_human_validated": 39
+ },
+ "core_wikipedias": [
+  "ar.wikipedia",
+  "ca.wikipedia",
+  "de.wikipedia",
+  "en.wikipedia",
+  "es.wikipedia",
+  "fa.wikipedia",
+  "fi.wikipedia",
+  "fr.wikipedia",
+  "he.wikipedia",
+  "hy.wikipedia",
+  "id.wikipedia",
+  "it.wikipedia",
+  "ja.wikipedia",
+  "ko.wikipedia",
+  "nl.wikipedia",
+  "pl.wikipedia",
+  "pt.wikipedia",
+  "ru.wikipedia",
+  "sr.wikipedia",
+  "tr.wikipedia",
+  "uk.wikipedia",
+  "vi.wikipedia",
+  "zh.wikipedia"
+ ]
+}
