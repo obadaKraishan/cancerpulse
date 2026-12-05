@@ -7,12 +7,20 @@ All notable changes to CancerPulse are listed here. The format follows
 ## [Unreleased]
 
 ### Added
-- The Kaggle folder's metadata carries every setting of the page the command line can send: the
+- The Kaggle folder's metadata carries the page's settings the command line can send: the
   description with each paragraph and list item on one line, the sources, the update frequency
-  (monthly) and each file's description with its columns' descriptions and types (81 columns in
-  nine CSV files).
+  (monthly), each file's description and its columns' descriptions (81 columns in nine CSV
+  files), and the page's visibility (public). The folder holds no cover image: a metadata update
+  would send it cropped at fixed pixels, so the cover is set by hand on the website.
 
-### Added (the first version's data, built and checked locally; not released)
+## [0.1.0] - 2026-12-05
+
+The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/cancerpulse,
+tag `v0.1.0`) and a copy on Kaggle (https://www.kaggle.com/datasets/obadakraishan/cancerpulse).
+392 topics in 5,892 article series in 209 Wikipedias, daily from 2015-07-01 to 2026-12-03; the
+thin country table from 2023-02-06; 613 calendar events. Data CC0 1.0, code Apache-2.0.
+
+### Added (the first version's data)
 - One lock for every Wikimedia client on the maintainer's computer (`WIKIMEDIA_LOCK_FILE`, a
   `flock` held for one request, with a shared next-allowed time), Analytics calls at least 1.05 s
   apart across all of this project's processes, and a quiet window on Mondays from 10:30 to 13:00

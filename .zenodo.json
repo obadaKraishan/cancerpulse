@@ -1,0 +1,35 @@
+{
+  "title": "CancerPulse: software and documents for a daily dataset of public attention to cancers, screening tests and treatments on Wikipedia",
+  "upload_type": "software",
+  "version": "0.1.0",
+  "description": "<p>The software that builds CancerPulse, with its documents (method, sources, licenses, schema, topic set, calendar, weekly update) and the small files it reads (the frozen topic set and the calendar of US events). CancerPulse counts how often Wikipedia articles about cancers, screening tests, treatments and vaccines were read, each day and in each language edition, from 2015-07-01 (exact daily counts from the Wikimedia Analytics API), with a thin table by country from Wikimedia's privacy-protected daily files, used as published, and a calendar of US awareness months, USPSTF recommendations and FDA approvals. Version 0.1.0 holds 392 topics in 5,892 article series in 209 Wikipedias, to 2026-12-03. <strong>Not medical advice; it collects no people. This archive holds the code and documents, no page-view table.</strong> The dataset is published on Hugging Face (obadakr/cancerpulse) under CC0 1.0, with a copy on Kaggle (obadakraishan/cancerpulse). CancerPulse is not affiliated with the Wikimedia Foundation.</p>",
+  "creators": [
+    {
+      "name": "Kraishan, Obada",
+      "affiliation": "College of Media and Communication, Texas Tech University",
+      "orcid": "0009-0007-7180-8620"
+    }
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "cancer",
+    "Wikipedia page views",
+    "public attention",
+    "health communication",
+    "communication research",
+    "research software"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://huggingface.co/datasets/obadakr/cancerpulse",
+      "relation": "isSupplementTo",
+      "resource_type": "dataset"
+    },
+    {
+      "identifier": "https://www.kaggle.com/datasets/obadakraishan/cancerpulse",
+      "relation": "isSupplementTo",
+      "resource_type": "dataset"
+    }
+  ],
+  "access_right": "open"
+}
