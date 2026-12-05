@@ -14,7 +14,7 @@ stored days stop.
 1. **Checks:** the data drive is mounted with the raw answers on it; no other run is going on;
    the shared Wikimedia lock comes free within 60 seconds (another client holds it only for one
    request at a time); at least 5 GiB free on the computer; the repository is on `main` with no
-   uncommitted change; no Anthropic API key in the job's environment.
+   uncommitted change; no paid API key in the job's environment.
 2. **Delivery on:** the job's own Hugging Face token, a fine-grained token that can read the
    dataset and open pull requests on it and nothing else, is read by name into the job's process
    and checked with a read-only call first. No pull request may be open on the dataset.
