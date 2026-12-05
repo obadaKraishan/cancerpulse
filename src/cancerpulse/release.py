@@ -353,7 +353,8 @@ def build(
     breaks_text_ = breaks.csv_bytes(break_rows)
     w.put(BREAKS_CSV, lambda: breaks_text_, None, None, None)
     w.put("LICENSES.md", lambda: licenses_text().encode("utf-8"), None, None, None)
-    w.put("CITATION.cff", citation.read_bytes, None, None, None)
+    cff = dataset_citation(citation.read_text(encoding="utf-8"), version)
+    w.put("CITATION.cff", lambda: cff.encode("utf-8"), None, None, None)
     w.put(COVER, (assets / COVER).read_bytes, None, None, None)
     facts["sizes"] = sizes(w.files)
     (out / "README.md").write_text(card_text(facts), encoding="utf-8")
@@ -377,6 +378,26 @@ def build(
     if previous is not None:
         say(f"carried over from {previous.name}: {w.carried} of {len(w.files)} files")
     return manifest
+
+
+def dataset_citation(software: str, version: str) -> str:
+    """The dataset's citation file, from the repository's (software) one: comments dropped, type
+    dataset, the data's license, the version and the dataset's address."""
+    lines = []
+    for line in software.splitlines():
+        if line.startswith("#") or line.startswith(("version:", "date-released:", "url:")):
+            continue
+        if line.startswith("type:"):
+            line = "type: dataset"
+        elif line.startswith("license:"):
+            line = f"license: {CC0}"
+        elif line.startswith("message:"):
+            line = 'message: "If you use this dataset, please cite it as below."'
+        lines.append(line)
+        if line.startswith("title:"):
+            lines.append(f'version: "{version}"')
+            lines.append(f'url: "{HF_URL}"')
+    return "\n".join(lines) + "\n"
 
 
 def _fields_csv() -> bytes:

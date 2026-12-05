@@ -351,3 +351,13 @@ def test_breaks_text_names_the_lowest():
     s = breaks.summary(break_rows())
     text = release.breaks_text({"breaks": s, "break_sums": {"2026-06-20": 0.97}})
     assert "Catalan 0.60" in text and "0.970 at 2026-06-20" in text
+
+
+def test_dataset_citation_from_the_software_one():
+    software = ('# DRAFT: nothing released\ncff-version: 1.2.0\nmessage: "cite"\ntype: software\n'
+                'title: "CancerPulse"\nversion: "0.0.1"\nlicense: Apache-2.0\n'
+                'repository-code: "https://github.com/x/y"\n')  # fmt: skip
+    got = release.dataset_citation(software, "0.1.0")
+    assert "DRAFT" not in got and "type: dataset" in got and "license: CC0-1.0" in got
+    assert [x for x in got.splitlines() if x.startswith("version:")] == ['version: "0.1.0"']
+    assert f'url: "{release.HF_URL}"' in got and "repository-code" in got
