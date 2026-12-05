@@ -685,8 +685,9 @@ daily tables gzipped, one file a year (`csv/<table>/<table>-<year>.csv.gz`,
   a later version.
 - **Provenance:** {f["provenance"].get("rule_selected", 0):,} topics are `rule_selected`:
   {RULE_SELECTED}. {f["provenance"].get("llm_drafted_human_validated", 0):,} are
-  `llm_drafted_human_validated`: a language model drafted them from the seed list and a person
-  checked every one.
+  `llm_drafted_human_validated`: a language model proposed these Wikidata items from a seed
+  list of names and the maintainer checked each one; the rows hold Wikidata's facts, and no text
+  a model wrote ships ({REPO_URL}/blob/main/docs/licenses.md).
 - **Series left out:** {left["not_articles"]} series whose Wikidata sitelink led to a redirect
   ({left["redirect"]}) or to no page ({left["missing"]}) when checked on 2026-12-04, as redirect
   views are not added; and {left["not_language_editions"]} series in Abstract Wikipedia, which
