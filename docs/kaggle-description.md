@@ -47,7 +47,8 @@ description.
 
 Data: CC0 1.0 (Wikimedia's page views, Wikimedia's differentially private country files and
 Wikidata are CC0; the calendar holds dates, names and links from US federal pages). Code:
-Apache-2.0, https://github.com/obadaKraishan/cancerpulse.
+Apache-2.0, https://github.com/obadaKraishan/cancerpulse; the code and documents are archived
+on Zenodo, https://doi.org/10.5281/zenodo.24867909 (all versions).
 
 Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. CancerPulse is an
 independent project and is not endorsed by or affiliated with the Wikimedia Foundation.

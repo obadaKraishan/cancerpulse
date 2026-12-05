@@ -453,3 +453,9 @@ def test_kaggle_metadata_carries_columns_sources_and_frequency(pack, tmp_path):
         assert all(f["description"] and "type" not in f for f in fields)
         total += len(fields)
     assert total == 81 and "schema" not in by_path["00_start_here.xlsx"]
+
+
+def test_the_card_cites_the_zenodo_archive(pack):
+    out, _, _, _ = pack
+    card = (out / "README.md").read_text()
+    assert f"https://doi.org/{release.ZENODO_CONCEPT_DOI} (all versions)" in card

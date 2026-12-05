@@ -64,6 +64,8 @@ from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD, RENAME_CHECKS, TABLES
 DATASET = "obadakr/cancerpulse"
 HF_URL = f"https://huggingface.co/datasets/{DATASET}"
 REPO_URL = "https://github.com/obadaKraishan/cancerpulse"
+#: The Zenodo DOI of the code and documents, all versions (it resolves to the latest).
+ZENODO_CONCEPT_DOI = "10.5281/zenodo.24867909"
 CC0 = "CC0-1.0"
 #: One Parquet file and one plain CSV file each.
 SMALL_TABLES = ("topics", "series", "calendar")
@@ -810,6 +812,9 @@ Data: CC0 1.0. Code: Apache-2.0 ({REPO_URL}). See `LICENSES.md`.
 ## Citation
 
 {f["citation"].format(version=f["version"])}
+
+The code and documents that build the dataset (no page-view table) are archived on Zenodo:
+https://doi.org/{ZENODO_CONCEPT_DOI} (all versions).
 
 Wikipedia and Wikimedia are trademarks of the Wikimedia Foundation. CancerPulse is an
 independent project and is not endorsed by or affiliated with the Wikimedia Foundation.
