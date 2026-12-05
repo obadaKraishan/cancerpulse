@@ -613,13 +613,14 @@ def cmd_renames(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     root = Path(args.root)
     raw, build = raw_dir(root), build_dir(root)
     end = date.fromisoformat(args.end)
-    series = {(r["qid"], r["project"]): r for r in review.read_series(args.series)}
+    kept, _ = tables.released(review.read_series(args.series), build)
+    series = {(r["qid"], r["project"]): r for r in kept}
+    core = {p for (_, p), s in series.items() if s.get("core") == "1"}
     late = []
     for x in json.loads((build / "backfill" / "late.json").read_text(encoding="utf-8")):
         s = series.get((x["qid"], x["project"]))
-        if s is not None:
+        if s is not None and (not args.core_only or s["project"] in core):
             late.append({**x, "title": s["title"]})
-    core = {p for (_, p), s in series.items() if s.get("core") == "1"}
     if in_quiet_window():
         say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
         return 5
@@ -752,6 +753,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--series", default="data/topics/v1/series.csv")
     p.add_argument("--end", required=True, help="the backfill's last day")
     p.add_argument("--cap", type=int, default=500, help="Action API calls at most")
+    p.add_argument("--core-only", action="store_true", help="only the core Wikipedias' series")
     p.add_argument(
         "--day",
         default=datetime.now(timezone.utc).date().isoformat(),

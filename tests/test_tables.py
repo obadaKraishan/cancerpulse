@@ -79,7 +79,8 @@ def test_build_and_validate(world):
     counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
     assert counts == {"views_language_daily": 10 + 9, "topics": 2, "series": 3,
                       "totals_daily": 20, "views_country_daily": 1, "calendar": 1,
-                      "series_left_out_not_articles": 0}  # fmt: skip
+                      "series_left_out_not_articles": 0,
+                      "series_left_out_not_language_editions": 0}  # fmt: skip
     series = {(r["qid"], r["project"]): r for r in
               pq.read_table(build / "tables" / "series.parquet").to_pylist()}  # fmt: skip
     en = series[("Q1", "en.wikipedia")]
@@ -180,3 +181,16 @@ def test_calendar_keeps_only_links_to_released_topics(world):
     _, _, _, cal = world
     assert tables.calendar_table(cal, {"Q9"}).to_pylist()[0]["topics"] == ""
     assert tables.calendar_table(cal, {"Q1"}).to_pylist()[0]["topics"] == "Q1"
+
+
+def test_projects_that_are_not_language_editions_are_left_out(world):
+    raw, build, topic_dir, cal = world
+    with (topic_dir / "series.csv").open("a") as fh:
+        fh.write("Q1,abstract.wikipedia,Q1,0\n")
+    kept, left = tables.released(
+        [{"qid": "Q1", "project": "abstract.wikipedia", "title": "Q1"},
+         {"qid": "Q1", "project": "en.wikipedia", "title": "Breast cancer"}], build)  # fmt: skip
+    assert [s["project"] for s in kept] == ["en.wikipedia"]
+    assert left == {"not_articles": 0, "not_language_editions": 1}
+    counts = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    assert counts["series_left_out_not_language_editions"] == 1 and counts["series"] == 3

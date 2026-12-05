@@ -105,3 +105,18 @@ def test_check_finds_new_pages_renames_and_respects_the_cap(make_client, tmp_pat
 def test_order_puts_core_and_most_read_first():
     got = [r["qid"] for r in renames.order(LATE, {"de.wikipedia"})]
     assert got == ["Q2", "Q3", "Q1", "Q4"]
+
+
+def test_a_later_day_reuses_findings_and_asks_only_unchecked_titles(make_client, tmp_path):
+    client, session = make_client(handler)
+    core = {"de.wikipedia"}
+    renames.check(client, tmp_path, LATE[1:2], core, cap=10, day=date(2026, 12, 4),
+                  say=lambda m: None)  # fmt: skip
+    n = len(session.calls)
+    out = renames.check(client, tmp_path, LATE[:3], core, cap=10, day=date(2026, 12, 6),
+                        say=lambda m: None)  # fmt: skip
+    assert out["checked"] == 3
+    batches = [c[2]["titles"] for c in session.calls[n:] if c[2].get("prop") == "redirects"]
+    assert batches and all("Umbenannt" not in b for b in batches)
+    assert not (tmp_path / "renames" / "2026-12-06" / "de.wikipedia" / "Q2.json.gz").exists()
+    assert (tmp_path / "renames" / "2026-12-06" / "de.wikipedia" / "Q1.json.gz").exists()

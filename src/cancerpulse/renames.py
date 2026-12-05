@@ -53,6 +53,16 @@ def order(late: list[dict[str, Any]], core: set[str]) -> list[dict[str, Any]]:
                                        r["qid"]))  # fmt: skip
 
 
+def earlier_results(raw: Path) -> dict[tuple[str, str], Path]:
+    """Series already checked on any day: ``(qid, project)`` to the newest finding's file."""
+    found: dict[tuple[str, str], Path] = {}
+    base = raw / "renames"
+    for day_dir in sorted(base.iterdir()) if base.exists() else []:
+        for path in day_dir.glob("*/*.json.gz"):
+            found[(path.name.removesuffix(".json.gz"), path.parent.name)] = path
+    return found
+
+
 def check(
     client: WikimediaClient,
     raw: Path,
@@ -63,9 +73,11 @@ def check(
     start: date = backfill.START,
     say: Say = print,
 ) -> dict[str, Any]:
-    """Check late series until ``cap`` Action API calls; returns what was found."""
+    """Check late series until ``cap`` Action API calls; returns what was found. A series
+    checked on an earlier day is read from its file, not asked again."""
     base = client.budget.calls
     results: list[dict[str, Any]] = []
+    earlier = earlier_results(raw)
 
     def used() -> int:
         return client.budget.calls - base
@@ -74,10 +86,10 @@ def check(
     redirects_of: dict[str, dict[str, list[str]]] = {}
     stopped = ""
     for s in order(late, core):
-        folder = raw / "renames" / day.isoformat() / s["project"]
-        path = folder / f"{s['qid']}.json.gz"
-        if path.exists():
-            found = backfill.read_gz(path)
+        path = raw / "renames" / day.isoformat() / s["project"] / f"{s['qid']}.json.gz"
+        before = earlier.get((s["qid"], s["project"]))
+        if before is not None:
+            found = backfill.read_gz(before)
             results.append(found)
             outcome[found["outcome"]] += 1
             continue
@@ -86,7 +98,10 @@ def check(
                 if used() + 1 > cap:
                     stopped = "cap"
                     break
-                titles = [x["title"] for x in late if x["project"] == s["project"]]
+                titles = [
+                    x["title"] for x in late
+                    if x["project"] == s["project"] and (x["qid"], x["project"]) not in earlier
+                ]  # fmt: skip
                 redirects_of[s["project"]] = wikipedia.redirects(client, s["project"], titles)
             reds = redirects_of[s["project"]].get(s["title"], [])
             found: dict[str, Any] = {"qid": s["qid"], "project": s["project"],

@@ -32,6 +32,12 @@ from cancerpulse.schema import ARROW, COUNTRY_THRESHOLD
 from cancerpulse.topics import read_topics
 
 LATE_AFTER = backfill.START + timedelta(days=backfill.LATE_START_DAYS)
+#: Wikimedia projects named like a Wikipedia that are not a language edition. Their series are
+#: left out of the release, with the reason the card gives.
+NOT_LANGUAGE_EDITIONS = {
+    "abstract.wikipedia": "Abstract Wikipedia renders its pages from Wikidata; it is not a "
+    "language edition",
+}
 BATCH_SERIES = 200
 EPOCH = date(1970, 1, 1)
 
@@ -234,6 +240,21 @@ def not_articles(path: Path) -> set[tuple[str, str]]:
     return {(x["qid"], x["project"]) for x in data.get("not_articles", [])}
 
 
+def released(series: list[dict[str, str]], build: Path) -> tuple[list[dict[str, str]], dict]:
+    """The series of the release: without titles that were not articles and without projects
+    that are not language editions. Returns them and the counts left out."""
+    left_out = not_articles(build / "backfill" / "titles.json")
+    kept, counts = [], {"not_articles": 0, "not_language_editions": 0}
+    for s in series:
+        if (s["qid"], s["project"]) in left_out:
+            counts["not_articles"] += 1
+        elif s["project"] in NOT_LANGUAGE_EDITIONS:
+            counts["not_language_editions"] += 1
+        else:
+            kept.append(s)
+    return kept, counts
+
+
 def build_all(
     topic_dir: Path,
     raw: Path,
@@ -245,9 +266,7 @@ def build_all(
 ) -> dict[str, int]:
     """Every table into ``build/tables``; returns the rows of each."""
     out = build / "tables"
-    series = read_series(topic_dir / "series.csv")
-    left_out = not_articles(build / "backfill" / "titles.json")
-    series = [s for s in series if (s["qid"], s["project"]) not in left_out]
+    series, left = released(read_series(topic_dir / "series.csv"), build)
     wikipedias: dict[str, int] = {}
     for s in series:
         wikipedias[s["qid"]] = wikipedias.get(s["qid"], 0) + 1
@@ -272,6 +291,7 @@ def build_all(
     for name, table in tables.items():
         write(table, out / f"{name}.parquet")
         counts[name] = table.num_rows
-    counts["series_left_out_not_articles"] = len(left_out)
+    counts["series_left_out_not_articles"] = left["not_articles"]
+    counts["series_left_out_not_language_editions"] = left["not_language_editions"]
     (out / "counts.json").write_text(json.dumps(counts, indent=1) + "\n", encoding="utf-8")
     return counts
