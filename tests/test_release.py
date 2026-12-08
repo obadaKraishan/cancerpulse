@@ -10,7 +10,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from cancerpulse import breaks, release, starthere, tables
+from cancerpulse import breaks, cli, release, starthere, tables
+from tests.test_breaks import shift_file
 from tests.test_tables import END, START, world  # noqa: F401 - the fixture
 
 FACTS = {
@@ -280,6 +281,48 @@ def test_final_card_has_no_draft(made):
     assert release.check(out, assets=assets, final=True) == []
     assert "still marked DRAFT" in " ".join(release.card_problems("DRAFT", final=True))
     assert any("not marked DRAFT" in p for p in release.check(out, assets=assets))
+
+
+def test_a_draft_card_is_refused_after_a_final_one(made):
+    make, _, assets = made
+    final, _ = make("0.1.0", facts={**FACTS, "draft": False})
+    assert release.card_is_final(final) and not release.card_is_final(final / "no-pack")
+    with pytest.raises(release.DraftAfterFinal, match="build it with --final"):
+        make("0.1.1", previous=final)
+    assert not (final.parent / "0.1.1").exists()  # refused before anything is written
+    out, m = make("0.1.1", previous=final, facts={**FACTS, "draft": False})
+    assert m["previous_version"] == "0.1.0" and release.card_is_final(out)
+    assert release.check(out, assets=assets, final=True) == []
+
+
+def test_a_draft_card_may_follow_a_draft_one(made):
+    make, _, _ = made
+    first, _ = make("0.1.0")
+    out, _ = make("0.1.1", previous=first)
+    assert not release.card_is_final(first) and "DRAFT" in (out / "README.md").read_text()
+
+
+def test_the_command_line_refuses_a_draft_build_after_a_final_one(made, world, tmp_path):  # noqa: F811
+    make, raw, assets = made
+    _, build, topic_dir, _ = world
+    make("0.1.0", facts={**FACTS, "draft": False})
+    root = tmp_path / "root"
+    (root / "data" / "topics").mkdir(parents=True)
+    for link, target in ((root / "data" / "build", build), (root / "data" / "raw", raw),
+                         (root / "data" / "topics" / "v1", topic_dir), (root / "assets", assets)):  # fmt: skip
+        link.symlink_to(target, target_is_directory=True)
+    (root / "CITATION.cff").write_text("cff-version: 1.2.0\n")
+    for day in breaks.DATES:
+        shift_file(build, day)
+    said: list[str] = []
+    argv = ["--root", str(root), "release", "build", "--version", "0.1.1", "--end",
+            END.isoformat(), "--previous", str(build / "release" / "0.1.0")]  # fmt: skip
+    assert cli.main(argv, say=said.append) == 1
+    assert "build it with --final" in said[0] and said[-1] == "release build: refused"
+    assert not (build / "release" / "0.1.1").exists()
+    assert cli.main([*argv, "--final"], say=said.append) == 0
+    assert release.card_is_final(build / "release" / "0.1.1")
+    assert said[-1] == "release check: all rules pass"
 
 
 def test_raw_names_are_ids(tmp_path):

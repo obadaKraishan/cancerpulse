@@ -593,11 +593,16 @@ def cmd_release(args: argparse.Namespace, say: Say, session: Any = None) -> int:
         topic_dir = root / args.topic_dir
         end = date.fromisoformat(args.end)
         previous = Path(args.previous) if args.previous else None
-        manifest = release.build(
-            build / "tables", pack, args.version, end, f"v{topic_dir.name.lstrip('v')}",
-            pack_facts(root, topic_dir, end, draft=not args.final), root / "CITATION.cff",
-            assets, breaks.rows(build), say=say, previous=previous,
-        )  # fmt: skip
+        try:
+            manifest = release.build(
+                build / "tables", pack, args.version, end, f"v{topic_dir.name.lstrip('v')}",
+                pack_facts(root, topic_dir, end, draft=not args.final), root / "CITATION.cff",
+                assets, breaks.rows(build), say=say, previous=previous,
+            )  # fmt: skip
+        except release.DraftAfterFinal as exc:
+            say(f"problem: {exc}")
+            say("release build: refused")
+            return 1
         say(
             f"pack {args.version}: {len(manifest['files'])} files, "
             f"{sum(f['bytes'] for f in manifest['files']) / 1e6:,.1f} MB -> {pack}"

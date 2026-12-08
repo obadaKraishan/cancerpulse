@@ -312,6 +312,16 @@ class Writer:
         self.files.append(entry)
 
 
+class DraftAfterFinal(ValueError):
+    """A draft card was asked for a version that follows one whose card is final."""
+
+
+def card_is_final(pack: Path) -> bool:
+    """The pack has a card and it carries no draft mark (the test :func:`card_problems` uses)."""
+    card = pack / "README.md"
+    return card.exists() and "DRAFT" not in card.read_text(encoding="utf-8")
+
+
 def build(
     tables_dir: Path,
     out: Path,
@@ -325,9 +335,18 @@ def build(
     say: Say = print,
     previous: Path | None = None,
 ) -> dict[str, Any]:
-    """Write the pack into ``out`` (which must not exist) and return its manifest."""
+    """Write the pack into ``out`` (which must not exist) and return its manifest.
+
+    A version that follows a released one is a release too: when the ``previous`` pack's card
+    is final, a draft card is refused (:class:`DraftAfterFinal`) before anything is written.
+    """
     if out.exists():
         raise FileExistsError(f"{out} exists; a pack is built once. Move it aside first.")
+    if previous is not None and facts.get("draft", True) and card_is_final(previous):
+        raise DraftAfterFinal(
+            f"the card of {previous.name} is final (no DRAFT), so {version} cannot carry a "
+            "draft card: build it with --final. Nothing was written."
+        )
     out.mkdir(parents=True)
     w = Writer(out, previous)
     rows: dict[str, int] = {}
