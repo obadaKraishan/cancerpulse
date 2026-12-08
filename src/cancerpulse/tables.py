@@ -121,9 +121,12 @@ def build_language(
     out: Path,
     renames: Renames,
     say: Say = print,
+    cover: backfill.Cover | None = None,
 ) -> list[dict[str, Any]]:
     """Write ``views_language_daily`` (every day to ``end``, from the fetch ``windows``) and
-    return the ``series`` rows."""
+    return the ``series`` rows. A window in ``cover`` (fetched before the API had published its
+    last days) counts only up to its published day, so those days are never written as zeros:
+    a series without an answer up to ``end`` stops the build."""
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".part")
     schema = ARROW["views_language_daily"]
@@ -144,9 +147,12 @@ def build_language(
             own, answered, reach = backfill.merged_values(
                 raw, windows,
                 lambda a, b, s=s: backfill.views_path(raw, a, b, s["project"], s["qid"]),
+                cover,
             )  # fmt: skip
             if answered is None or reach is None or reach < end:
-                raise FileNotFoundError(f"no raw answer up to {end} for {key}: run the backfill")
+                raise FileNotFoundError(
+                    f"no raw answer up to {end} for {key}: run the backfill" + _too_early(cover)
+                )
             joins = renames.joins.get(key, [])
             values = joined_values(own, joins)
             values = {d: v for d, v in values.items() if d <= end}
@@ -178,21 +184,39 @@ def build_language(
     return rows_out
 
 
+def _too_early(cover: backfill.Cover | None) -> str:
+    """Words for a missing answer when a window was fetched before its days were published."""
+    if not cover:
+        return ""
+    return (
+        " (a window was fetched before the API had published its last days, and those days "
+        "are never written as zeros: run the update again)"
+    )
+
+
 def build_totals(
-    raw: Path, projects: list[str], windows: list[tuple[date, date]], end: date
+    raw: Path,
+    projects: list[str],
+    windows: list[tuple[date, date]],
+    end: date,
+    cover: backfill.Cover | None = None,
 ) -> pa.Table:
     """Each Wikipedia's daily ``user`` totals, with its ``automated`` totals where they were
-    fetched (the core Wikipedias). A day the API did not list is no row, never a zero."""
+    fetched (the core Wikipedias). A day the API did not list is no row, never a zero. A window
+    in ``cover`` counts only up to its published day."""
     dates, names, views, automated = [], [], [], []
     for project in projects:
         values, _, reach = backfill.merged_values(
-            raw, windows, lambda a, b, p=project: backfill.totals_path(raw, a, b, p)
+            raw, windows, lambda a, b, p=project: backfill.totals_path(raw, a, b, p), cover
         )
         if reach is None or reach < end:
-            raise FileNotFoundError(f"no totals up to {end} for {project}: run the totals first")
+            raise FileNotFoundError(
+                f"no totals up to {end} for {project}: run the totals first" + _too_early(cover)
+            )
         auto, _, _ = backfill.merged_values(
             raw, windows,
             lambda a, b, p=project: backfill.totals_path(raw, a, b, p, "automated"),
+            cover,
         )  # fmt: skip
         for d, v in sorted((d, v) for d, v in values.items() if d <= end):
             dates.append(d)
@@ -296,8 +320,9 @@ def build_all(
         wikipedias[s["qid"]] = wikipedias.get(s["qid"], 0) + 1
     renames = read_renames(build / "renames" / "renames.json", raw)
     windows = backfill.window_folders(raw, "views")
+    cover = backfill.window_cover(raw)
     rows = build_language(
-        raw, series, windows, end, out / "views_language_daily.parquet", renames, say
+        raw, series, windows, end, out / "views_language_daily.parquet", renames, say, cover
     )
     counts = {"views_language_daily": pq.ParquetFile(out / "views_language_daily.parquet")
               .metadata.num_rows}  # fmt: skip
@@ -305,7 +330,11 @@ def build_all(
         "topics": topics_table(topic_dir / "topics.csv", wikipedias),
         "series": pa.Table.from_pylist(rows, schema=ARROW["series"]),
         "totals_daily": build_totals(
-            raw, sorted({s["project"] for s in series}), backfill.window_folders(raw, "totals"), end
+            raw,
+            sorted({s["project"] for s in series}),
+            backfill.window_folders(raw, "totals"),
+            end,
+            cover,
         ),
         "views_country_daily": build_country(
             build / "country" / "days", {(s["qid"], s["project"]) for s in series}
