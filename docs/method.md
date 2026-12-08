@@ -35,9 +35,10 @@ Wikipedias with 100 or more topics are the core for comparisons across languages
   move they were the article's; after it, the old title is a redirect whose readers reach the
   article; NewsAttention's method). For version 0.1.0 every late series of the 23 core
   Wikipedias was checked (1,240 series: 163 renamed, with 173 joins of 170 old titles; 712 with
-  no rename found; 365 new pages); late series in other Wikipedias were not. Three old titles
-  were moved into their title twice, are listed twice and are added twice (see the changelog's
-  known issues). The weekly update asks for the old titles' new days as it does for the series',
+  no rename found; 365 new pages); late series in other Wikipedias were not. Each old title
+  of a series counts once: an article moved into its present title twice is listed twice in
+  the move log, and version 0.1.0 added three such old titles twice (corrected in 0.1.1; the
+  changelog names the three series). The weekly update asks for the old titles' new days as it does for the series',
   so a renamed series carries them on every day. `series.rename_check`
   gives each series' finding. A series that starts on time is not checked: an article renamed
   later whose present title already had a few readers before the move keeps only those readers
