@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import shutil
 import struct
 import zlib
@@ -341,6 +342,16 @@ def test_fields_cover_every_column():
                                             ("00_start_here", "views_en"),
                                             ("known_breaks", "totals_step")}  # fmt: skip
     assert all(r[5] == "CC0 1.0" for r in rows)
+
+
+def test_field_texts_name_no_version():
+    """A field's text is the same in every version: the span's last day is in the manifest and
+    on the card, not in the field list."""
+    rows = release.fields_rows()
+    last = next(r[3] for r in rows if (r[0], r[1]) == ("series", "last_day"))
+    assert "the span's last day (span.end in manifest.json" in last
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", last)
+    assert not [r[:2] for r in rows if re.search(r"\bversion \d|\b\d+\.\d+\.\d+\b", r[3])]
 
 
 def test_png_size_refuses_other_files(tmp_path):

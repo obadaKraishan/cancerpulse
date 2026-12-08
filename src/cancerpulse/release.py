@@ -145,9 +145,9 @@ FIELDS: list[tuple[str, str, str, str]] = [
     ("series", "status", "The API's answer: 404 means the title had no views at all.", "200, 404"),
     ("series", "first_day", "The first day with views; the series' rows start here.", _D),
     ("series", "last_day",
-     "The series' last row: the span's last day (2026-12-03 in version 0.1.0) for every series "
-     "with views, whether or not its views stop earlier (later days are 0); empty for a series "
-     "the API answered 404.", _D),
+     "The series' last row: the span's last day (span.end in manifest.json, and on the data "
+     "card) for every series with views, whether or not its views stop earlier (later days are "
+     "0); empty for a series the API answered 404.", _D),
     ("series", "rows", "Days in the series, first_day to last_day.", ">= 0"),
     ("series", "total_views", "The sum of the series' views.", ">= 0"),
     ("series", "late_start", "The first day with views is after 2015-07-31.", "1 or 0"),
