@@ -145,9 +145,9 @@ FIELDS: list[tuple[str, str, str, str]] = [
     ("series", "status", "The API's answer: 404 means the title had no views at all.", "200, 404"),
     ("series", "first_day", "The first day with views; the series' rows start here.", _D),
     ("series", "last_day",
-     "The series' last row: the span's last day (2026-12-03 in version 0.1.0) for every series "
-     "with views, whether or not its views stop earlier (later days are 0); empty for a series "
-     "the API answered 404.", _D),
+     "The series' last row: the span's last day (span.end in manifest.json, and on the data "
+     "card) for every series with views, whether or not its views stop earlier (later days are "
+     "0); empty for a series the API answered 404.", _D),
     ("series", "rows", "Days in the series, first_day to last_day.", ">= 0"),
     ("series", "total_views", "The sum of the series' views.", ">= 0"),
     ("series", "late_start", "The first day with views is after 2015-07-31.", "1 or 0"),
@@ -312,6 +312,16 @@ class Writer:
         self.files.append(entry)
 
 
+class DraftAfterFinal(ValueError):
+    """A draft card was asked for a version that follows one whose card is final."""
+
+
+def card_is_final(pack: Path) -> bool:
+    """The pack has a card and it carries no draft mark (the test :func:`card_problems` uses)."""
+    card = pack / "README.md"
+    return card.exists() and "DRAFT" not in card.read_text(encoding="utf-8")
+
+
 def build(
     tables_dir: Path,
     out: Path,
@@ -325,9 +335,18 @@ def build(
     say: Say = print,
     previous: Path | None = None,
 ) -> dict[str, Any]:
-    """Write the pack into ``out`` (which must not exist) and return its manifest."""
+    """Write the pack into ``out`` (which must not exist) and return its manifest.
+
+    A version that follows a released one is a release too: when the ``previous`` pack's card
+    is final, a draft card is refused (:class:`DraftAfterFinal`) before anything is written.
+    """
     if out.exists():
         raise FileExistsError(f"{out} exists; a pack is built once. Move it aside first.")
+    if previous is not None and facts.get("draft", True) and card_is_final(previous):
+        raise DraftAfterFinal(
+            f"the card of {previous.name} is final (no DRAFT), so {version} cannot carry a "
+            "draft card: build it with --final. Nothing was written."
+        )
     out.mkdir(parents=True)
     w = Writer(out, previous)
     rows: dict[str, int] = {}
