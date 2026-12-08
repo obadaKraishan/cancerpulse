@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
 from cancerpulse import backfill, cli, lock, tables, update
+from cancerpulse.client import Budget
 from tests.conftest import FakeResponse, FakeSession
 
 START = date(2015, 7, 1)
@@ -206,28 +208,67 @@ def stored(raw, n, end=FIRST_END):
     return series
 
 
-def api(until, totals_until=None, early=(), early_until=None):
+QUIET = 3  # views a day of an old title: a redirect with a few readers, never judged
+
+
+def api(until, totals_until=None, early=(), early_until=None, quiet=(), refused=()):
     """An Analytics API that has published the days up to ``until`` (its totals up to
-    ``totals_until``); the titles in ``early`` are answered as if only ``early_until`` was."""
+    ``totals_until``); the titles in ``early`` are answered as if only ``early_until`` was,
+    those in ``quiet`` with QUIET views a day, and those in ``refused`` with HTTP 400."""
 
     def handler(method, url, params, headers):
         first, last = (date(int(x[:4]), int(x[4:6]), int(x[6:8])) for x in url.split("/")[-2:])
-        there = until
+        there, views = until, BUSY
         if "/aggregate/" in url:
             there = totals_until or until
-        elif url.split("/")[-4] in early:
-            there = early_until
-        return FakeResponse(200, {"items": items(span(first, min(last, there)), BUSY)})
+        else:
+            title = url.split("/")[-4]
+            if title in refused:
+                return FakeResponse(400, {"detail": "bad request"})
+            if title in early:
+                there = early_until
+            if title in quiet:
+                views = QUIET
+        return FakeResponse(200, {"items": items(span(first, min(last, there)), views)})
 
     return handler
 
 
-def run(make_client, raw, series, through, handler, said=None):
-    client, session = make_client(handler)
+def run(make_client, raw, series, through, handler, said=None, old_titles=(), budget=None):
+    client, session = make_client(handler, budget=budget)
     out = update.run(client, raw, raw.parent / "build", series, through,
                      say=(said.append if said is not None else lambda m: None),
-                     core=["en.wikipedia"])  # fmt: skip
+                     core=["en.wikipedia"], old_titles=old_titles)  # fmt: skip
     return out, session
+
+
+def old_title(raw, qid="Q1", title="Old1", end=FIRST_END):
+    """An old title of the series ``qid``, fetched from START to ``end`` as the backfill does."""
+    backfill.write_gz(
+        backfill.old_title_path(raw, START, end, "en.wikipedia", qid, title),
+        {"status": 200, "body": {"items": items(span(START, end), QUIET)}},
+    )
+    return update.OldTitle(qid, "en.wikipedia", title)
+
+
+def rows_of(series):
+    return [{"qid": s.qid, "project": s.project, "title": s.title, "core": "1"} for s in series]
+
+
+def joined(old, *more):
+    """The renames file's joins for one old title (``more``: the same row listed again)."""
+    found = tables.Renames()
+    found.joins[(old.qid, old.project)] = [
+        tables.Rename(old.title, moved, Path("unused")) for moved in (date(2015, 7, 5), *more)
+    ]
+    return found
+
+
+def language(raw, series, end, renames, out):
+    """``views_language_daily`` of the store as it is, as {(qid, day): views}."""
+    tables.build_language(raw, rows_of(series), backfill.window_folders(raw), end, out, renames,
+                          lambda m: None, backfill.window_cover(raw))  # fmt: skip
+    return {(r["qid"], r["date"]): r["views"] for r in pq.read_table(out).to_pylist()}
 
 
 def test_plan_and_run_fetch_only_new_days(make_client, tmp_path):
@@ -237,9 +278,12 @@ def test_plan_and_run_fetch_only_new_days(make_client, tmp_path):
     backfill.write_gz(backfill.views_path(raw, START, date(2015, 7, 10), "en.wikipedia", "Q1"),
                       {"status": 200, "body": {"items": items([START])}})  # fmt: skip
     p = update.plan(raw, [s1, s2], date(2015, 7, 14), ["en.wikipedia"])
+    # A is asked for the new days; B and the two totals, never fetched, for the whole span
     assert p == {"last_day": "2015-07-10", "window": "2015-07-11_2015-07-14", "days": 4,
                  "series": 2, "series_never_fetched": 1, "calls_views": 2,
-                 "calls_totals": 1, "calls_automated": 1}  # fmt: skip
+                 "calls_totals": 1, "calls_automated": 1, "old_titles": 0,
+                 "calls_old_titles": 0, "old_titles_from": None, "calls": 4,
+                 "windows": {"2015-07-01_2015-07-14": 3, "2015-07-11_2015-07-14": 1}}  # fmt: skip
     client, session = make_client(api(DAY))
     out = update.run(client, raw, build, [s1, s2], date(2015, 7, 14), say=lambda m: None,
                      core=["en.wikipedia"])  # fmt: skip
@@ -447,6 +491,235 @@ def test_a_call_whose_answer_is_not_stored_is_left_out(tmp_path):
     assert nothing["verdict"] == "no calls" and nothing["published_through"] == "2015-07-16"
 
 
+# --- every call from its own last stored day: old titles, and a run a cap stopped ------------
+
+A_WEEK = (FIRST_END + ONE, date(2015, 7, 12))  # a weekly window fetched without the old titles
+
+
+def week_without_old_titles(make_client, raw, n=30):
+    """The store after the backfill and one weekly run that asked for no old title."""
+    series = stored(raw, n)
+    old = old_title(raw)
+    run(make_client, raw, series, A_WEEK[1], api(A_WEEK[1]))
+    return series, old
+
+
+def test_an_old_title_is_caught_up_from_the_day_after_its_last_stored_day(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series, old = week_without_old_titles(make_client, raw)
+    late = (date(2015, 7, 11), DAY)  # the old title's window: from the day after the backfill
+    p = update.plan(raw, series, DAY, ["en.wikipedia"], [old])
+    assert (p["last_day"], p["window"], p["days"]) == ("2015-07-12", "2015-07-13_2015-07-14", 2)
+    assert (p["old_titles"], p["calls_old_titles"], p["old_titles_from"]) == (1, 1, "2015-07-11")
+    assert p["windows"] == {"2015-07-11_2015-07-14": 1, "2015-07-13_2015-07-14": 32}
+    assert p["calls"] == 33
+    out, session = run(make_client, raw, series, DAY, api(DAY, quiet={"Old1"}), old_titles=[old])
+    urls = [c[1] for c in session.calls]
+    assert len(urls) == 33 and urls[-1].endswith("/Old1/daily/2015071100/2015071400")  # asked last
+    assert all(u.endswith("/daily/2015071300/2015071400") for u in urls[:-1])
+    assert out["old_titles"] == {"done": 1, "planned": 1, "failures": 0, "stopped": "",
+                                 "statuses": {"200": 1}}  # fmt: skip
+    # stored as the backfill stores an old title: by the item's id and a hash of the title
+    path = backfill.old_title_path(raw, *late, "en.wikipedia", "Q1", "Old1")
+    record = backfill.read_gz(path)
+    assert path.name.startswith("Q1.old-") and "Old1" not in str(path.relative_to(raw))
+    assert {k: v for k, v in record.items() if k != "body"} == {
+        "project": "en.wikipedia", "qid": "Q1", "title": "Old1", "start": "2015-07-11",
+        "end": "2015-07-14", "agent": "user", "access": "all-access", "status": 200,
+        "retrieved": "2026-11-13T15:00:00Z"}  # fmt: skip
+    assert sorted(backfill.series_values(record)) == span(*late)
+    # the old title is not judged by the day check: the 30 series are
+    assert out["day_check"]["verdict"] == "every"
+    assert out["day_check"]["groups"]["views"]["calls"] == 30
+    # the week after, it asks for the same window as everything else
+    week = date(2015, 7, 16)
+    p = update.plan(raw, series, week, ["en.wikipedia"], [old])
+    assert p["windows"] == {"2015-07-15_2015-07-16": 33} and p["old_titles_from"] == "2015-07-15"
+    # and a run on the same day asks for nothing: every call is stored through it
+    again = update.plan(raw, series, DAY, ["en.wikipedia"], [old])
+    assert (again["calls"], again["windows"], again["old_titles_from"]) == (0, {}, None)
+
+
+def test_the_tables_join_an_old_title_across_the_backfill_and_a_weekly_window(
+    make_client, tmp_path
+):
+    raw = tmp_path / "raw"
+    series, old = week_without_old_titles(make_client, raw)
+    # the weekly window holds no answer for the old title: no table is built without it
+    with pytest.raises(FileNotFoundError, match=r"no raw answer up to 2015-07-12 for an old "
+                       r"title of \('Q1', 'en.wikipedia'\): run the update"):  # fmt: skip
+        language(raw, series, A_WEEK[1], joined(old), tmp_path / "v.parquet")
+    # up to the old title's last stored day the tables build, as the first release's did
+    views = language(raw, series, FIRST_END, joined(old), tmp_path / "v.parquet")
+    assert views[("Q1", FIRST_END)] == BUSY + QUIET and views[("Q2", FIRST_END)] == BUSY
+    run(make_client, raw, series, DAY, api(DAY, quiet={"Old1"}), old_titles=[old])
+    views = language(raw, series, DAY, joined(old), tmp_path / "v.parquet")
+    # every day of the renamed series carries its old title, on both sides of every window
+    assert {views[("Q1", d)] for d in span(START, DAY)} == {BUSY + QUIET}
+    assert {views[("Q2", d)] for d in span(START, DAY)} == {BUSY}
+    # a row the renames file lists twice is added twice, before and after: no step in the series
+    twice = language(raw, series, DAY, joined(old, date(2015, 7, 8)), tmp_path / "w.parquet")
+    assert {twice[("Q1", d)] for d in span(START, DAY)} == {BUSY + 2 * QUIET}
+    # a series that was not renamed is untouched by the old titles' window
+    assert tables.old_title_values(
+        raw, backfill.window_folders(raw), {}, ("Q1", "en.wikipedia"), joined(old).joins[
+            ("Q1", "en.wikipedia")][0], DAY)[DAY] == QUIET  # fmt: skip
+
+
+def test_a_day_asked_too_early_never_becomes_a_day_without_the_old_titles_views(
+    make_client, tmp_path
+):
+    raw = tmp_path / "raw"
+    series, old = week_without_old_titles(make_client, raw)
+    before = {p: p.read_bytes() for p in raw.rglob("*.gz")}
+    key, rename = ("Q1", "en.wikipedia"), joined(old).joins[("Q1", "en.wikipedia")][0]
+    out, _ = run(make_client, raw, series, DAY, api(DAY - ONE, quiet={"Old1"}), old_titles=[old])
+    assert out["day_check"]["verdict"] == "none" and out["old_titles"]["done"] == 1
+    # one record for each window the run wrote into: the series' and the old title's
+    assert backfill.window_cover(raw) == {
+        (date(2015, 7, 13), DAY): date(2015, 7, 13),
+        (date(2015, 7, 11), DAY): date(2015, 7, 13),
+    }
+    windows, cover = backfill.window_folders(raw), backfill.window_cover(raw)
+    # the old title's answer has no row for the day: the tables refuse it, they add no zero
+    with pytest.raises(FileNotFoundError, match=r"for an old title of .* never written as zeros"):
+        tables.old_title_values(raw, windows, cover, key, rename, DAY)
+    values = tables.old_title_values(raw, windows, cover, key, rename, DAY - ONE)
+    assert max(values) == DAY - ONE and values[DAY - ONE] == QUIET
+    views = language(raw, series, DAY - ONE, joined(old), tmp_path / "v.parquet")
+    assert views[("Q1", DAY - ONE)] == BUSY + QUIET
+    # the next run asks the old title for the day again, with everything else
+    later = date(2015, 7, 15)
+    p = update.plan(raw, series, later, ["en.wikipedia"], [old])
+    assert p["windows"] == {"2015-07-14_2015-07-15": 33} and p["old_titles_from"] == "2015-07-14"
+    out, session = run(make_client, raw, series, later, api(later, quiet={"Old1"}),
+                       old_titles=[old])  # fmt: skip
+    assert out["day_check"]["verdict"] == "every"
+    assert all(c[1].endswith("/daily/2015071400/2015071500") for c in session.calls)
+    cover = backfill.window_cover(raw)
+    values = tables.old_title_values(raw, backfill.window_folders(raw), cover, key, rename, later)
+    assert values[DAY] == QUIET and values[later] == QUIET
+    assert all(p.read_bytes() == data for p, data in before.items())  # no stored answer changed
+
+
+def test_an_old_title_never_fetched_is_asked_for_the_whole_span(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    new = update.OldTitle("Q2", "en.wikipedia", "Old2")  # a rename found at a later check
+    p = update.plan(raw, series, DAY, ["en.wikipedia"], [new])
+    assert p["old_titles_from"] == "2015-07-01"
+    assert p["windows"] == {"2015-07-01_2015-07-14": 1, "2015-07-11_2015-07-14": 32}
+    _, session = run(make_client, raw, series, DAY, api(DAY, quiet={"Old2"}), old_titles=[new])
+    assert session.calls[-1][1].endswith("/Old2/daily/2015070100/2015071400")
+
+
+def test_a_failed_old_title_is_named_by_its_id_and_asked_again_the_next_week(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    old = old_title(raw)
+    said: list[str] = []
+    out, _ = run(make_client, raw, series, DAY, api(DAY, refused={"Old1"}), said, [old])
+    assert out["old_titles"] == {"done": 0, "planned": 1, "failures": 1, "stopped": "",
+                                 "statuses": {}}  # fmt: skip
+    assert "old title of en.wikipedia Q1: HTTP 400" in said
+    assert not any("Old1" in line for line in said)  # ids and counts only, never a title
+    assert "stopped" not in out and out["day_check"]["verdict"] == "every"
+    later = date(2015, 7, 15)
+    p = update.plan(raw, series, later, ["en.wikipedia"], [old])
+    assert p["windows"] == {"2015-07-11_2015-07-15": 1, "2015-07-15_2015-07-15": 32}
+
+
+def test_a_failed_series_is_named_by_its_id(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    said: list[str] = []
+    out, _ = run(make_client, raw, series, DAY, api(DAY, refused={"T7"}), said)
+    assert out["views"]["failures"] == 1 and "en.wikipedia Q7: HTTP 400" in said
+    assert backfill.error_words(ValueError("https://example.org/a/Title")) == "ValueError"
+    # only that series is asked again from its own last day
+    p = update.plan(raw, series, date(2015, 7, 15), ["en.wikipedia"])
+    assert p["last_day"] == "2015-07-10"
+    assert p["windows"] == {"2015-07-11_2015-07-15": 1, "2015-07-15_2015-07-15": 31}
+
+
+def test_after_a_cap_the_series_left_are_asked_from_their_own_last_day(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    old = old_title(raw)
+    said: list[str] = []
+    capped = Budget(caps={"analytics": 12})  # the two totals, then ten of the thirty series
+    out, session = run(make_client, raw, series, DAY, api(DAY, quiet={"Old1"}), said, [old],
+                       capped)  # fmt: skip
+    assert len(session.calls) == 12 and out["views"]["done"] == 10
+    assert out["stopped"].startswith("CallCapReached: The analytics call cap (12) is reached.")
+    assert out["views"]["stopped"] == out["stopped"] and "old_titles" not in out
+    assert "stopped at 10 of 30" in " ".join(said)
+    # the ten stored answers got the day; nothing is recorded as asked too early
+    assert out["day_check"]["verdict"] == "every" and backfill.window_cover(raw) == {}
+    # the window's folder exists, and by folders alone the store would look complete
+    assert update.chain_end(backfill.window_folders(raw)) == DAY
+    with pytest.raises(FileNotFoundError, match=r"no raw answer up to 2015-07-14 for "
+                       r"\('Q11', 'en.wikipedia'\)"):  # fmt: skip
+        language(raw, series, DAY, tables.Renames(), tmp_path / "v.parquet")
+    # the next run: the stored calls ask only for the new day, the others from their last day
+    later = date(2015, 7, 15)
+    p = update.plan(raw, series, later, ["en.wikipedia"], [old])
+    assert (p["last_day"], p["window"], p["days"]) == ("2015-07-10", "2015-07-11_2015-07-15", 5)
+    assert p["windows"] == {"2015-07-11_2015-07-15": 21, "2015-07-15_2015-07-15": 12}
+    assert (p["calls_views"], p["calls_old_titles"], p["calls"]) == (30, 1, 33)
+    out, session = run(make_client, raw, series, later, api(later, quiet={"Old1"}),
+                       old_titles=[old])  # fmt: skip
+    urls = [c[1] for c in session.calls]
+    assert sum(u.endswith("/daily/2015071100/2015071500") for u in urls) == 21
+    assert sum(u.endswith("/daily/2015071500/2015071500") for u in urls) == 12
+    assert "stopped" not in out and out["day_check"]["verdict"] == "every"
+    assert out["views"] == {"done": 30, "planned": 30, "failures": 0, "stopped": "",
+                            "windows": 2}  # fmt: skip
+    # every series has every day, the old title's views with them
+    views = language(raw, series, later, joined(old), tmp_path / "v.parquet")
+    assert {views[("Q1", d)] for d in span(START, later)} == {BUSY + QUIET}
+    assert {views[(s.qid, d)] for s in series[1:] for d in span(START, later)} == {BUSY}
+    assert update.plan(raw, series, later, ["en.wikipedia"], [old])["calls"] == 0
+
+
+def test_a_cap_in_the_old_titles_leaves_only_them_for_the_next_run(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    old = old_title(raw)
+    said: list[str] = []
+    out, session = run(make_client, raw, series, DAY, api(DAY), said, [old],
+                       Budget(caps={"analytics": 32}))  # fmt: skip
+    assert len(session.calls) == 32 and out["views"]["done"] == 30
+    assert out["old_titles"]["done"] == 0 and out["stopped"].startswith("CallCapReached")
+    assert "old titles: stopped at 0 of 1: The analytics call cap (32) is reached." in " ".join(
+        said
+    )
+    assert out["day_check"]["verdict"] == "every"
+    # the series are complete, so their last day stands; the old title alone is left
+    p = update.plan(raw, series, DAY, ["en.wikipedia"], [old])
+    assert (p["last_day"], p["days"], p["calls"]) == ("2015-07-14", 0, 1)
+    assert p["windows"] == {"2015-07-11_2015-07-14": 1}
+    with pytest.raises(FileNotFoundError, match="for an old title of"):
+        language(raw, series, DAY, joined(old), tmp_path / "v.parquet")
+    out, session = run(make_client, raw, series, DAY, api(DAY, quiet={"Old1"}), old_titles=[old])
+    assert len(session.calls) == 1 and out["old_titles"]["done"] == 1
+    assert "day_check" not in out and "stopped" not in out  # the day was checked by the first run
+    views = language(raw, series, DAY, joined(old), tmp_path / "v.parquet")
+    assert views[("Q1", DAY)] == BUSY + QUIET
+
+
+def test_a_cap_in_the_totals_ends_the_calls_there(make_client, tmp_path):
+    raw = tmp_path / "raw"
+    series = stored(raw, 30)
+    out, session = run(
+        make_client, raw, series, DAY, api(DAY), budget=Budget(caps={"analytics": 1})
+    )
+    assert len(session.calls) == 1 and out["stopped"].startswith("CallCapReached")
+    assert "views" not in out and out["totals"] == {"200": 1}
+    p = update.plan(raw, series, date(2015, 7, 15), ["en.wikipedia"])
+    assert p["windows"] == {"2015-07-11_2015-07-15": 31, "2015-07-15_2015-07-15": 1}
+
+
 # --- the command ----------------------------------------------------------------------------
 
 
@@ -480,3 +753,63 @@ def test_the_command_stops_with_75_and_goes_on_when_the_day_is_out(tmp_path, mon
     assert any(line.startswith("day check: 2015-07-14 came back for every call") for line in said)
     code, said, session = command(api(DAY))
     assert code == 0 and session.calls == [] and '"days": 0' in said[0]
+
+
+def command_world(tmp_path, monkeypatch, n=30):
+    monkeypatch.setattr(cli, "in_quiet_window", lambda: False)
+    monkeypatch.setattr(cli, "Pacer", lambda: lock.Pacer(interval=0))
+    monkeypatch.setattr(lock, "MIN_INTERVAL", 0)  # the shared lock's own wait between requests
+    raw = tmp_path / "data" / "raw"
+    series = stored(raw, n)
+    old = old_title(raw)
+    listed = tmp_path / "series.csv"
+    listed.write_text("qid,project,title,core\n"
+                      + "".join(f"{s.qid},{s.project},{s.title},1\n" for s in series))  # fmt: skip
+    path = str(backfill.old_title_path(raw, START, FIRST_END, old.project, old.qid, old.title)
+               .relative_to(raw))  # fmt: skip
+    row = {"qid": old.qid, "project": old.project, "old_title": old.title, "path": path}
+    renames = tmp_path / "data" / "build" / "renames" / "renames.json"
+    renames.parent.mkdir(parents=True)
+    renames.write_text(json.dumps({
+        "checked": [[old.qid, old.project, "renamed"]],
+        # the same old title twice (moved into the title twice), and one of a series left out
+        "joins": [{**row, "moved": "2015-07-05"}, {**row, "moved": "2015-07-08"},
+                  {**row, "qid": "Q999", "old_title": "Elsewhere", "moved": "2015-07-05"}],
+    }))  # fmt: skip
+
+    def command(handler, *more):
+        said: list[str] = []
+        session = FakeSession(handler)
+        code = cli.main(["--root", str(tmp_path), "--min-interval", "0", "update", "--series",
+                         str(listed), "--through", DAY.isoformat(), *more],
+                        say=said.append, session=session)  # fmt: skip
+        return code, said, session
+
+    return command
+
+
+def test_the_command_asks_each_old_title_of_the_renames_file_once(tmp_path, monkeypatch):
+    command = command_world(tmp_path, monkeypatch)
+    code, said, session = command(api(DAY), "--dry-run", "--cap-analytics", "7000")
+    assert code == 0 and session.calls == [] and said[1] == "dry run: no request sent"
+    planned = json.loads(said[0])
+    assert (planned["old_titles"], planned["calls_old_titles"]) == (1, 1)  # two rows, one title
+    assert (planned["calls"], planned["cap_analytics"], planned["within_cap"]) == (33, 7000, True)
+    code, said, _ = command(api(DAY), "--dry-run", "--cap-analytics", "20")
+    assert json.loads(said[0])["within_cap"] is False
+    code, said, session = command(api(DAY, quiet={"Old1"}))
+    assert code == 0 and len(session.calls) == 33
+    assert session.calls[-1][1].endswith("/Old1/daily/2015071100/2015071400")
+    assert not any("Old1" in line or "Elsewhere" in line for line in said)
+
+
+def test_the_command_stops_with_4_when_a_cap_ends_the_calls(tmp_path, monkeypatch):
+    command = command_world(tmp_path, monkeypatch)
+    code, said, session = command(api(DAY), "--cap-analytics", "12")
+    assert code == 4 and len(session.calls) == 12
+    assert said[-1].startswith("The update stopped before every call was made (CallCapReached: "
+                               "The analytics call cap (12) is reached.")  # fmt: skip
+    assert "No table should be built." in said[-1]
+    assert "the next run asks every call from the day after its own last stored day" in said[-1]
+    code, said, session = command(api(DAY, quiet={"Old1"}))  # the same day, without the cap
+    assert code == 0 and len(session.calls) == 21  # the twenty series left and the old title

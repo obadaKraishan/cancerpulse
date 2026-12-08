@@ -1,33 +1,49 @@
-"""The weekly update: the days after the last one fetched, for every series and Wikipedia.
+"""The weekly update: the days after the last one stored, for every series and Wikipedia.
 
-Each run fetches one new window, ``<last day + 1>_<through>``, into the same layout as the
-backfill (one answer per series and per Wikipedia, written once, by id): the series' views,
-each Wikipedia's ``user`` totals, and the core Wikipedias' ``automated`` totals. A series of the
-topic set with no answer at all yet (a topic added at a review) is fetched over the whole span.
-``plan`` says what a run would do without sending anything (the job's dry run).
+**One rule for every call.** Each call asks from the day after its own last stored day
+(:func:`stored_through`) to the run's last day, and its answer is written once, by id, into the
+window ``<first day>_<through>`` in the backfill's layout. The calls are the series' views, each
+Wikipedia's ``user`` totals, the core Wikipedias' ``automated`` totals, and the views of each
+old title of a renamed series (the renames file's joins), which the tables add to the series. A
+call with no answer at all yet (a series added at a review) asks for the whole span. So in a
+usual week every call asks for the same window; an old title last fetched by the backfill is
+caught up from the day after it; and after a run that a cap stopped, the calls that were stored
+ask only for the new days and the others from where their own answers stop. ``plan`` says what a
+run would do without sending anything (the job's dry run).
 
 **The day check.** The Analytics API answers a range of days with the days it has, so a call
 made before a day is published looks like a call for a page nobody read that day. After its
 calls a run therefore looks at all of them together (:func:`day_check`): did the last day come
 back for every call, for none, or for some? On none or some it writes one record next to the raw
-answers (``unpublished/<window>.json``: the last day that did come back for every call), and
-from then on the window counts only up to that day: the next run asks for the later days again,
-and no table can be built with a zero for them. No raw answer is changed.
+answers for each window it wrote into (``unpublished/<window>.json``: the last day that did come
+back for every call), and from then on those windows count only up to that day: the next run
+asks for the later days again, and no table can be built with a zero for them. No raw answer is
+changed.
+
+**Old titles are not judged by the day check.** A call is judged when it had 20 or more views
+the day before, and no old title has that many (they are redirects with a few readers a day).
+They are asked last, after every series, and a day that is published stays published: when the
+series' calls all returned the day, it was out before the first old title was asked. When they
+did not, the old titles' window is recorded with the others.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from cancerpulse import backfill, durable
-from cancerpulse.client import WikimediaClient
+from cancerpulse import backfill, durable, lock, renames
+from cancerpulse.client import CallCapReached, SourceBlocked, WikimediaClient
 
 Say = Callable[[str], None]
 PathOf = Callable[[date, date], Path]
+T = TypeVar("T")
+ONE_DAY = timedelta(days=1)
 
 #: The day check (:func:`day_check`). A call is judged only when its series had at least this
 #: many views the day before. Most series here are small, and the API lists a small page on one
@@ -76,30 +92,142 @@ def chain_end(windows: list[tuple[date, date]], cover: backfill.Cover | None = N
     return None if reach < backfill.START else reach
 
 
-def plan(
-    raw: Path, series: list[backfill.Series], through: date, core: list[str] | None = None
-) -> dict[str, Any]:
-    """What a run up to ``through`` would fetch (no requests)."""
-    windows = backfill.window_folders(raw, "views")
-    last = chain_end(windows, backfill.window_cover(raw))
-    new_series = [
-        s for s in series
-        if not any(backfill.views_path(raw, a, b, s.project, s.qid).exists() for a, b in windows)
-    ]  # fmt: skip
-    start = (last + timedelta(days=1)) if last else backfill.START
+def stored_through(
+    windows: list[tuple[date, date]], cover: backfill.Cover, path_of: PathOf
+) -> date | None:
+    """The last day one call's own stored answers reach: :func:`chain_end` over the windows that
+    hold an answer for it. ``None`` when it was never fetched. A window is a folder that may
+    hold answers for some calls only (a run a cap stopped, or the old titles' catch-up), so the
+    folders alone never say what is stored for a call."""
+    return chain_end([w for w in windows if path_of(*w).exists()], cover)
+
+
+@dataclass(frozen=True)
+class OldTitle:
+    """An old title of a renamed series (a join of the renames file). Its views are fetched
+    like the series' and added to it by the tables."""
+
+    qid: str
+    project: str
+    title: str
+
+
+@dataclass
+class Asks:
+    """What a run would ask: every call with the first day it asks for (the day after its own
+    last stored day). A call stored through the run's last day is not in it."""
+
+    new: list[backfill.Series] = field(default_factory=list)  # never fetched: the whole span
+    views: list[tuple[backfill.Series, date]] = field(default_factory=list)
+    totals: list[tuple[str, date]] = field(default_factory=list)
+    automated: list[tuple[str, date]] = field(default_factory=list)
+    old: list[tuple[OldTitle, date]] = field(default_factory=list)
+    #: The last day every series and total fetched before is stored through (old titles aside).
+    last_day: date | None = None
+    old_titles: int = 0
+
+    def firsts(self) -> list[date]:
+        """The first day of every call, in no order: one window each with the run's last day."""
+        return [backfill.START] * len(self.new) + [
+            first for _, first in [*self.views, *self.totals, *self.automated, *self.old]
+        ]
+
+
+def asks(
+    raw: Path,
+    series: list[backfill.Series],
+    through: date,
+    core: list[str] | None = None,
+    old_titles: Iterable[OldTitle] = (),
+) -> Asks:
+    """Every call a run up to ``through`` would make, each from its own first day (no request)."""
+    cover = backfill.window_cover(raw)
+    view_windows = backfill.window_folders(raw, "views")
+    total_windows = backfill.window_folders(raw, "totals")
+    out = Asks()
+    reached: list[date] = []
+    for s in series:
+        last = stored_through(
+            view_windows, cover,
+            lambda a, b, s=s: backfill.views_path(raw, a, b, s.project, s.qid),
+        )  # fmt: skip
+        if last is None:
+            out.new.append(s)
+            continue
+        reached.append(last)
+        if last < through:
+            out.views.append((s, last + ONE_DAY))
+    for agent, names, found in (
+        (backfill.AGENT, sorted({s.project for s in series}), out.totals),
+        ("automated", list(core or []), out.automated),
+    ):
+        for project in names:
+            last = stored_through(
+                total_windows, cover,
+                lambda a, b, p=project, g=agent: backfill.totals_path(raw, a, b, p, g),
+            )  # fmt: skip
+            if last is None:
+                found.append((project, backfill.START))
+                continue
+            reached.append(last)
+            if last < through:
+                found.append((project, last + ONE_DAY))
+    for o in old_titles:
+        out.old_titles += 1
+        last = stored_through(
+            view_windows, cover,
+            lambda a, b, o=o: backfill.old_title_path(raw, a, b, o.project, o.qid, o.title),
+        )  # fmt: skip
+        first = backfill.START if last is None else last + ONE_DAY
+        if first <= through:
+            out.old.append((o, first))
+    out.last_day = min(reached) if reached else None
+    return out
+
+
+def summary(a: Asks, series: int, through: date) -> dict[str, Any]:
+    """The plan in counts: the calls of each kind, the windows they go to and the total."""
+    start = (a.last_day + ONE_DAY) if a.last_day else backfill.START
     days = max((through - start).days + 1, 0)
-    known = len(series) - len(new_series)
-    projects = sorted({s.project for s in series})
+    windows = Counter(backfill.window(first, through) for first in a.firsts())
+    old_from = min((first for _, first in a.old), default=None)
     return {
-        "last_day": last.isoformat() if last else None,
+        "last_day": a.last_day.isoformat() if a.last_day else None,
         "window": f"{start.isoformat()}_{through.isoformat()}" if days else None,
         "days": days,
-        "series": len(series),
-        "series_never_fetched": len(new_series),
-        "calls_views": (known if days else 0) + len(new_series),
-        "calls_totals": len(projects) if days else 0,
-        "calls_automated": len(core or []) if days else 0,
+        "series": series,
+        "series_never_fetched": len(a.new),
+        "calls_views": len(a.views) + len(a.new),
+        "calls_totals": len(a.totals),
+        "calls_automated": len(a.automated),
+        "old_titles": a.old_titles,
+        "calls_old_titles": len(a.old),
+        "old_titles_from": old_from.isoformat() if old_from else None,
+        "calls": sum(windows.values()),
+        "windows": dict(sorted(windows.items())),
     }
+
+
+def plan(
+    raw: Path,
+    series: list[backfill.Series],
+    through: date,
+    core: list[str] | None = None,
+    old_titles: Iterable[OldTitle] = (),
+) -> dict[str, Any]:
+    """What a run up to ``through`` would fetch (no requests). ``last_day``: the last day every
+    series and total fetched before is stored through; ``window``: from the day after it to
+    ``through``. ``windows`` counts the calls of each window: more than one when some calls
+    start earlier (old titles being caught up, or the calls a stopped run left)."""
+    return summary(asks(raw, series, through, core, old_titles), len(series), through)
+
+
+def by_first(pairs: Sequence[tuple[T, date]]) -> list[tuple[date, list[T]]]:
+    """Calls grouped by the first day they ask for, the earliest first; each group in order."""
+    groups: dict[date, list[T]] = {}
+    for item, first in pairs:
+        groups.setdefault(first, []).append(item)
+    return sorted(groups.items())
 
 
 def day_check(calls: Sequence[Mapping[date, int]], day: date) -> dict[str, Any]:
@@ -369,6 +497,49 @@ def not_published_message(check: Mapping[str, Any]) -> str:
     return " ".join(lines)
 
 
+def stopped_message(stopped: str) -> str:
+    """What a run that could not make every call leaves behind, in plain words."""
+    return (
+        f"The update stopped before every call was made ({stopped}) No table should be built. "
+        "The answers stored so far count, each for its own call: the next run asks every call "
+        "from the day after its own last stored day, so nothing is skipped and nothing stored is "
+        "asked again."
+    )
+
+
+def run_old_titles(
+    client: WikimediaClient,
+    raw: Path,
+    asked: Sequence[tuple[OldTitle, date]],
+    through: date,
+    say: Say = print,
+    pause: Callable[[], Any] = lock.wait_out_quiet_window,
+) -> dict[str, Any]:
+    """Each old title's views from its own first day to ``through``, one call each, stored as
+    the backfill stores them (:func:`renames.fetch_old_title`). Stops cleanly on a cap or a
+    refusal; one bad answer does not stop the others. The lines hold ids and counts, never a
+    title."""
+    tally: Counter[str] = Counter()
+    failures, stopped = 0, ""
+    for i, (o, first) in enumerate(asked, start=1):
+        pause()
+        try:
+            outcome = renames.fetch_old_title(client, raw, o.project, o.qid, o.title, first,
+                                              through)  # fmt: skip
+        except (SourceBlocked, CallCapReached) as exc:
+            stopped = f"{type(exc).__name__}: {exc}"
+            say(f"old titles: stopped at {i - 1:,} of {len(asked):,}: {exc}")
+            break
+        except Exception as exc:  # one bad answer must not stop the run
+            failures += 1
+            say(f"old title of {o.project} {o.qid}: {backfill.error_words(exc)}")
+            continue
+        tally[outcome] += 1
+    say(f"old titles: {dict(sorted(tally.items()))}")
+    return {"done": sum(tally.values()), "planned": len(asked), "failures": failures,
+            "stopped": stopped, "statuses": dict(sorted(tally.items()))}  # fmt: skip
+
+
 def run(
     client: WikimediaClient,
     raw: Path,
@@ -377,46 +548,80 @@ def run(
     through: date,
     say: Say = print,
     core: list[str] | None = None,
+    old_titles: Iterable[OldTitle] = (),
 ) -> dict[str, Any]:
-    """Fetch the new window (and the whole span for series never fetched), then check that its
-    last day came back (``day_check`` in the result; see :func:`window_check`). ``core``: the
-    Wikipedias whose automated totals are fetched too."""
-    p = plan(raw, series, through, core)
-    out: dict[str, Any] = {"plan": p}
-    start = date.fromisoformat(p["window"].split("_")[0]) if p["days"] else None
-    before = backfill.window_cover(raw).get((start, through)) if start else None
-    if start and before is not None:
+    """Make every call of :func:`asks`, each from its own first day, then check that the last
+    day came back (``day_check`` in the result; see :func:`window_check`).
+
+    The order: the series never fetched (the whole span), each Wikipedia's totals, the core
+    Wikipedias' automated totals (``core``), the series, and last the old titles. A cap or a
+    refusal ends the calls there (``stopped`` in the result): what is stored stays and counts
+    for its own call, and the next run asks the rest."""
+    a = asks(raw, series, through, core, old_titles)
+    out: dict[str, Any] = {"plan": summary(a, len(series), through)}
+    cover = backfill.window_cover(raw)
+    before = sorted(first for first in set(a.firsts()) if (first, through) in cover)
+    if before:
         # The same window was asked before, too early. Its answers are stored and are never
         # fetched again, so there is nothing to send: a run through a later day asks again.
+        first = before[-1]
         out["day_check"] = {
             "day": through.isoformat(),
-            "window": p["window"],
+            "window": backfill.window(first, through),
             "verdict": "asked before",
-            "published_through": before.isoformat(),
+            "published_through": cover[(first, through)].isoformat(),
             "groups": {},
         }
         say(day_check_line(out["day_check"]))
         return out
-    windows = backfill.window_folders(raw, "views")
-    new_series = [
-        s for s in series
-        if not any(backfill.views_path(raw, a, b, s.project, s.qid).exists() for a, b in windows)
-    ]  # fmt: skip
-    if new_series:
-        prog = backfill.run_views(client, raw, new_series, backfill.START, through,
-                                  build / "update" / "progress-new.json", say=say)  # fmt: skip
+    updates = build / "update"
+    written: set[date] = set()  # the first day of every window this run wrote into
+    stopped = ""
+    if a.new:
+        written.add(backfill.START)
+        prog = backfill.run_views(client, raw, a.new, backfill.START, through,
+                                  updates / "progress-new.json", say=say)  # fmt: skip
         out["new_series"] = {"done": prog.done, "failures": len(prog.failures)}
-    if start:
-        known = [s for s in series if s not in new_series]
-        projects = sorted({s.project for s in series})
-        out["totals"] = backfill.run_totals(client, raw, projects, start, through, say=say)
-        if core:
-            out["automated"] = backfill.run_totals(client, raw, core, start, through,
-                                                   "automated", say=say)  # fmt: skip
-        prog = backfill.run_views(client, raw, known, start, through,
-                                  build / "update" / "progress.json", say=say)  # fmt: skip
-        out["views"] = {"done": prog.done, "planned": prog.planned,
-                        "failures": len(prog.failures), "stopped": prog.stopped}  # fmt: skip
+        stopped = prog.stopped
+    for name, agent, asked in (
+        ("totals", backfill.AGENT, a.totals),
+        ("automated", "automated", a.automated),
+    ):
+        if stopped or not asked:
+            continue
+        tally: Counter[str] = Counter()
+        try:
+            for first, projects in by_first(asked):
+                written.add(first)
+                tally.update(backfill.run_totals(client, raw, projects, first, through, agent,
+                                                 say=say))  # fmt: skip
+        except (SourceBlocked, CallCapReached) as exc:
+            stopped = f"{type(exc).__name__}: {exc}"
+            say(f"{name}: stopped: {exc}")
+        out[name] = dict(tally)
+    if a.views and not stopped:
+        groups = by_first(a.views)
+        views = {"done": 0, "planned": len(a.views), "failures": 0, "stopped": "",
+                 "windows": len(groups)}  # fmt: skip
+        for first, group in groups:
+            written.add(first)
+            # The usual window's progress is progress.json; an earlier start (the calls a
+            # stopped run left) gets a file of its own.
+            name = "progress.json" if first == groups[-1][0] else f"progress-from-{first}.json"
+            prog = backfill.run_views(client, raw, group, first, through, updates / name, say=say)
+            views["done"] += prog.done
+            views["failures"] += len(prog.failures)
+            if prog.stopped:
+                views["stopped"] = stopped = prog.stopped
+                break
+        out["views"] = views
+    if a.old and not stopped:
+        written.update(first for _, first in a.old)
+        out["old_titles"] = run_old_titles(client, raw, a.old, through, say)
+        stopped = out["old_titles"]["stopped"]
+    if stopped:
+        out["stopped"] = stopped
+    if a.views or a.totals or a.automated:
 
         def views_of(s: backfill.Series) -> PathOf:
             return lambda a, b: backfill.views_path(raw, a, b, s.project, s.qid)
@@ -424,22 +629,25 @@ def run(
         def totals_of(project: str, agent: str) -> PathOf:
             return lambda a, b: backfill.totals_path(raw, a, b, project, agent)
 
+        # The run's own window starts at the latest first day; a call that starts earlier is
+        # catching up on days that earlier runs asked the other calls for, and checked.
+        start = max(first for _, first in [*a.views, *a.totals, *a.automated])
         check = window_check(
             raw,
             {
-                "views": [(views_of(s), backfill.START) for s in new_series]
-                + [(views_of(s), start) for s in known],
-                "totals": [(totals_of(project, backfill.AGENT), start) for project in projects],
-                "automated": [(totals_of(project, "automated"), start) for project in core or []],
+                "views": [(views_of(s), backfill.START) for s in a.new]
+                + [(views_of(s), first) for s, first in a.views],
+                "totals": [(totals_of(p, backfill.AGENT), first) for p, first in a.totals],
+                "automated": [(totals_of(p, "automated"), first) for p, first in a.automated],
             },
             start,
             through,
         )
         if check["verdict"] in ("none", "some"):
-            # Every window this run wrote into: its own, and the whole span of the new series.
-            record_unpublished(raw, start, through, check)
-            if new_series:
-                record_unpublished(raw, backfill.START, through, check)
+            # Every window this run wrote into: the series', the whole span of a new series,
+            # an earlier start, and the old titles' (they are not judged; they follow the run).
+            for first in sorted(written):
+                record_unpublished(raw, first, through, check)
         out["day_check"] = check
         say(day_check_line(check))
     return out
