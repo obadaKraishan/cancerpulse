@@ -120,3 +120,23 @@ def test_a_later_day_reuses_findings_and_asks_only_unchecked_titles(make_client,
     assert batches and all("Umbenannt" not in b for b in batches)
     assert not (tmp_path / "renames" / "2026-12-06" / "de.wikipedia" / "Q2.json.gz").exists()
     assert (tmp_path / "renames" / "2026-12-06" / "de.wikipedia" / "Q1.json.gz").exists()
+
+
+def test_an_old_title_is_fetched_once_and_a_span_without_views_is_stored_as_404(
+    make_client, tmp_path
+):
+    def answers(method, url, params, headers):
+        return FakeResponse(404, {"detail": "no data"}) if "/Quiet/" in url else handler(
+            method, url, params, headers)  # fmt: skip
+
+    client, session = make_client(answers)
+    week = (date(2026, 12, 4), date(2026, 12, 14))
+    assert renames.fetch_old_title(client, tmp_path, "de.wikipedia", "Q2", "Alt", *week) == "200"
+    assert renames.fetch_old_title(client, tmp_path, "de.wikipedia", "Q2", "Alt", *week) == "exists"
+    assert renames.fetch_old_title(client, tmp_path, "de.wikipedia", "Q2", "Quiet", *week) == "404"
+    assert len(session.calls) == 2
+    quiet = backfill.read_gz(
+        backfill.old_title_path(tmp_path, *week, "de.wikipedia", "Q2", "Quiet")
+    )
+    assert (quiet["status"], quiet["body"], quiet["start"], quiet["end"]) == (
+        404, None, "2026-12-04", "2026-12-14")  # fmt: skip
