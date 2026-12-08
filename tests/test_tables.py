@@ -236,6 +236,42 @@ def test_renames_json_with_outcomes(tmp_path):
     }
 
 
+def test_an_old_title_listed_twice_is_added_once(world):
+    raw, build, topic_dir, cal = world
+    once = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    lang = pq.read_table(build / "tables" / "views_language_daily.parquet").to_pylist()
+    series = pq.read_table(build / "tables" / "series.parquet").to_pylist()
+    # the article was moved into its title a second time: the move log, and so the renames
+    # file, lists the same old title again with the later date
+    path = build / "renames" / "renames.json"
+    found = json.loads(path.read_text())
+    found["joins"].append({**found["joins"][0], "moved": "2015-07-09"})
+    path.write_text(json.dumps(found))
+    listed = tables.read_renames(path, raw).joins[("Q1", "de.wikipedia")]
+    assert [r.moved for r in listed] == [date(2015, 7, 4), date(2015, 7, 9)]  # the file as it is
+    assert [r.moved for r in tables.once_each(listed)] == [date(2015, 7, 4)]
+    twice = tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    assert twice == once
+    assert pq.read_table(build / "tables" / "views_language_daily.parquet").to_pylist() == lang
+    assert pq.read_table(build / "tables" / "series.parquet").to_pylist() == series
+    de = next(r for r in series if (r["qid"], r["project"]) == ("Q1", "de.wikipedia"))
+    assert (de["total_views"], de["old_titles"], de["rename_check"]) == (
+        8,
+        "Mammakarzinom",
+        "renamed",
+    )
+    # two different old titles of one series are both added
+    other = backfill.old_title_path(raw, START, END, "de.wikipedia", "Q1", "Brustdruesenkrebs")
+    backfill.write_gz(other, {"status": 200, "body": {"items": items([(3, 4)])}})
+    found["joins"].append({"qid": "Q1", "project": "de.wikipedia", "old_title": "Brustdruesenkrebs",
+                           "moved": "2015-07-06", "path": str(other.relative_to(raw))})  # fmt: skip
+    path.write_text(json.dumps(found))
+    tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
+    series = pq.read_table(build / "tables" / "series.parquet").to_pylist()
+    de = next(r for r in series if (r["qid"], r["project"]) == ("Q1", "de.wikipedia"))
+    assert (de["total_views"], de["old_titles"]) == (12, "Brustdruesenkrebs|Mammakarzinom")
+
+
 def test_steps_on_time(world):
     raw, build, topic_dir, cal = world
     tables.build_all(topic_dir, raw, build, cal, END, START, say=lambda m: None)
