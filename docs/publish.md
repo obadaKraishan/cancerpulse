@@ -31,6 +31,12 @@ sleeps runs when it wakes. The next run fetches every day since the last one sto
 window, so no day is lost. If something looks wrong, he closes the
 pull request instead; the next Tuesday's run starts from `main` again.
 
+**When Wikimedia has not published the last day yet,** the run stops after its calls (exit code
+75) and builds no table: a call made too early looks like a page nobody read that day, and the
+day would be stored as zeros. The stored answers then count only up to the last day that came
+back for every call, and the next run asks for the later days again
+([the day check](automation.md#the-day-check)).
+
 A run that stops leaves one notice ("Weekly update stopped", an issue on this repository, or a
 notification on the computer) and never retries.
 

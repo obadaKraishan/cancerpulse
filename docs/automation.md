@@ -39,6 +39,60 @@ stored days stop.
 A failed step delivers nothing and leaves one notice (an issue on the repository, or a
 notification on the computer) and the log; it never retries.
 
+## The day check
+The Analytics API answers a range of days with the days it has. A call made before a day is
+published therefore looks like a call for a page nobody read that day, and one call cannot tell
+the two apart. So after its calls `cancerpulse update` looks at all of them together and says
+one of three things about the span's last day:
+
+- **every**: it came back for every call. The run goes on.
+- **none**: no call returned it. Wikimedia had not published it yet.
+- **some**: Wikimedia was publishing it while the run was going on, so the calls made before it
+  was there hold it as a day without views.
+
+On **none** or **some**, `update` stops with **exit code 75** and one message in counts. The job
+stops at the step 'update', builds no table and delivers nothing. `update` also writes one
+record next to the stored answers (`unpublished/<window>.json`: the last day that did come back
+for every call), and from then on that window counts only up to that day. So the next run asks
+for the missing days again, and no table can be built with a zero for them: a build through
+such a day stops with "no raw answer up to …". No stored answer is changed or removed.
+
+**How a call is judged.** A call *returned* the day when its answer lists it, with or without
+views (the API lists a day with 0 views when only traffic it classes as automated reached the
+page). Each series is checked against its own day before, and only a series with **20 or more
+views the day before** is judged: most series are small, and the API lists a small page on one
+day and leaves it out on the next. Three kinds of calls are judged, each on its own: the series'
+views, each Wikipedia's total, and the core Wikipedias' automated totals. A run counts as
+*every* when all three tests pass for each kind (`DAY_CHECK_*` in `update.py`):
+
+| Test, over the judged calls | Measured on 704 stored days | Passes when |
+|---|---|---|
+| Share that returned the last day, against the same share one day back | at most 0.32 points under | at most 5 points under |
+| The same in each tenth of the run, in the order of the calls (tenths with 20 or more judged calls) | at most 2.27 points under | at most 10 points under |
+| Most judged calls in a row without the last day | none on 684 days, one on 20 days | at most 5 |
+
+The measured numbers come from this project's own stored answers: each day from 2025-01-03 to
+2026-12-07 taken as a run's last day, in the update's call order (519 to 1,588 of the 5,892
+calls judged, at most 3 of them without the day). The thresholds start from those of
+NewsAttention's check (5 points, 10 points, 10 calls in a row). Its rule for which calls are
+judged, every call with a row the day before, does not fit this project: on the same 704 days
+77 to 644 such calls lack the day, up to 7 of them in a row, and the share moves by up to 6
+points from one day to the next, so 10 of those days would have stopped a run with nothing
+wrong. With the 20-view floor the limit in a row can be 5.
+
+**What it catches and what it does not.** A run made hours early, the usual mistake, is always
+caught: every judged call lacks the day. A run that starts just before the day is published
+loses it for its first calls only: tried on 101 of those days, it was caught from the sixth
+judged call, which was between the 20th and the 43rd call of the run (about 45 seconds of
+calls). A day that arrives within those first calls is not caught; at most 42 series, at most 5
+of them with 20 or more views the day before, could then hold that day without views.
+
+**After a stop.** Run the update again later: a run through the same day fetches a new window
+that starts at the missing day. If that window was itself asked too early, a further try for it
+on the same day sends nothing (a stored answer is never fetched again) and says so; a run
+through a later day asks again. The weekly job needs nothing by hand: the next Tuesday's window
+starts at the first missing day.
+
 ## The dry run
 `CANCERPULSE_DRY_RUN=1` sends no request at all: `update` only says what it would fetch, the
 tables as they are are validated, a pack is built with carry-over and checked, and nothing is
