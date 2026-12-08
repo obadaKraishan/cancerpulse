@@ -22,6 +22,15 @@ All notable changes to CancerPulse are listed here. The format follows
   10.5281/zenodo.24867910) in the README, the citation file, the data card and the Kaggle
   description.
 
+### Fixed
+- A weekly version's card is written for release. The weekly build passes `--final`, and
+  `release build` refuses a draft card when the previous pack's card is final. Version 0.1.1 was
+  first delivered with a draft card; its card was corrected in the pull request before the merge,
+  and no data file changed.
+- The field text of `series.last_day` names no version and no date: the span's last day is in
+  `manifest.json` (`span.end`) and on the data card. `fields.csv` and the workbook's Fields sheet
+  carry the new text from version 0.1.2.
+
 ## [0.1.0] - 2026-12-05
 
 The first release: the dataset on Hugging Face (https://huggingface.co/datasets/obadakr/cancerpulse,

@@ -26,9 +26,11 @@ stored days stop.
    23; at least 1.05 s apart, about two hours; caps of 7,000 Analytics calls, no Action API call
    and 1 GB), `cancerpulse country extract` (the new days of the country files, read in place),
    then `cancerpulse tables` (the previous tables are kept aside) and `cancerpulse validate`.
-5. **`cancerpulse release build --previous <pack>`:** files whose rows did not change are copied
-   from the previous pack byte for byte, so only the current year's files change; then
-   `release check`.
+5. **`cancerpulse release build --previous <pack> --final`:** files whose rows did not change are
+   copied from the previous pack byte for byte, so only the current year's files change; then
+   `release check`. The card is written for release (`--final`: its title names the version and
+   it carries no draft mark), because the pull request is what gets merged. A build that follows
+   a version whose card is final refuses to write a draft card.
 6. **The summary**, in counts only: requests, statuses and bytes; files, rows and files carried
    over.
 7. **Delivery:** a **draft** pull request on the dataset with the files new or changed against
