@@ -7,14 +7,15 @@ maintainer's computer (launchd), not on a hosted runner.
 Once a week, on **Tuesdays at 10:17** (US Central time). Tuesday keeps it away from another
 project's weekly job, which calls the same Analytics API on Mondays and fetches the country
 files this project then reads. A start the computer missed while asleep runs when it wakes; a
-week it missed altogether is caught up by the next run, because the update starts where the
+week it missed altogether is caught up by the next run, because every call starts where its own
 stored days stop.
 
 ## The steps
 1. **Checks:** the data drive is mounted with the raw answers on it; no other run is going on;
    the shared Wikimedia lock comes free within 60 seconds (another client holds it only for one
    request at a time); at least 5 GiB free on the computer; the repository is on `main` with no
-   uncommitted change; no paid API key in the job's environment.
+   uncommitted change, and that `main` is the hosted repository's `main`; no paid API key in the
+   job's environment.
 2. **Delivery on:** the job's own Hugging Face token, a fine-grained token that can read the
    dataset and open pull requests on it and nothing else, is read by name into the job's process
    and checked with a read-only call first. No pull request may be open on the dataset.
@@ -22,10 +23,11 @@ stored days stop.
    and its pack on the drive must match `main` by hash; the next one raises the patch number
    (0.1.1, 0.1.2 …). Weekly versions are not tagged and get no archive or Kaggle version.
 4. **Under `caffeinate -i`:** `cancerpulse update --through <yesterday>` (one per-article call per
-   series, about 5,900; every Wikipedia's total, about 210; the core Wikipedias' automated totals,
-   23; at least 1.05 s apart, about two hours; caps of 7,000 Analytics calls, no Action API call
-   and 1 GB), `cancerpulse country extract` (the new days of the country files, read in place),
-   then `cancerpulse tables` (the previous tables are kept aside) and `cancerpulse validate`.
+   series, about 5,900; one per old title of a renamed series, 170; every Wikipedia's total,
+   about 210; the core Wikipedias' automated totals, 23; about 6,300 calls at least 1.05 s
+   apart, about two hours; caps of 7,000 Analytics calls, no Action API call and 1 GB),
+   `cancerpulse country extract` (the new days of the country files, read in place), then
+   `cancerpulse tables` (the previous tables are kept aside) and `cancerpulse validate`.
 5. **`cancerpulse release build --previous <pack> --final`:** files whose rows did not change are
    copied from the previous pack byte for byte, so only the current year's files change; then
    `release check`. The card is written for release (`--final`: its title names the version and
@@ -34,12 +36,40 @@ stored days stop.
 6. **The summary**, in counts only: requests, statuses and bytes; files, rows and files carried
    over.
 7. **Delivery:** a **draft** pull request on the dataset with the files new or changed against
-   `main`, then a check, signed out, that the pull request holds the pack by hash. The
-   maintainer reads the counts and "checks: all passed" in its description, publishes it and
-   merges it; the merge is the release.
+   `main` (the pull request is opened as a draft first, then the files are committed to it),
+   then a check, signed out, that the pull request holds the pack by hash. The maintainer reads
+   the counts and "checks: all passed" in its description, publishes the draft and merges it;
+   the merge is the release. If the files cannot be committed, the job closes the empty draft
+   again.
 
 A failed step delivers nothing and leaves one notice (an issue on the repository, or a
 notification on the computer) and the log; it never retries.
+
+## What each call asks for
+**Each call asks from the day after its own last stored day to yesterday.** In a usual week
+that is the same window for every call. It differs in three cases:
+
+- a series or an old title **never fetched** (added at a review) asks for the whole span, from
+  2015-07-01;
+- an **old title whose stored answers stop earlier** is caught up from the day after them. The
+  first weekly run that asked for old titles asked them from 2026-12-04, the day after the first
+  release's last day;
+- after **a run that a cap or a refusal stopped**, the calls whose answers were stored ask only
+  for the new days, and the others ask from where their own answers stop.
+
+Answers are stored in a folder named by their window, `<first day>_<last day>`. A folder can
+therefore hold answers for some calls only, and what is stored for a call is read from its own
+answers, never from the folders' names.
+
+**Old titles.** A renamed article's old titles (163 series, 170 old titles) are fetched like the
+series and stored as the backfill stored them, by the item's id and a hash of the title. The
+tables add an old title's views to its series on every day, from every window that holds an
+answer for it. A table is not built unless every old title's answers reach the span's last
+day: the build stops with "no raw answer up to … for an old title of …".
+
+**A run that a cap stops** ends its calls there. `update` exits with **code 4** (3 after a
+refusal by the source), the job stops at the step 'update' and builds no table. What is stored
+stays and counts for its own call, so the next run asks nothing twice and skips nothing.
 
 ## The day check
 The Analytics API answers a range of days with the days it has. A call made before a day is
@@ -54,8 +84,9 @@ one of three things about the span's last day:
 
 On **none** or **some**, `update` stops with **exit code 75** and one message in counts. The job
 stops at the step 'update', builds no table and delivers nothing. `update` also writes one
-record next to the stored answers (`unpublished/<window>.json`: the last day that did come back
-for every call), and from then on that window counts only up to that day. So the next run asks
+record next to the stored answers for each window the run wrote into
+(`unpublished/<window>.json`: the last day that did come back for every call), and from then on
+that window counts only up to that day. So the next run asks
 for the missing days again, and no table can be built with a zero for them: a build through
 such a day stops with "no raw answer up to …". No stored answer is changed or removed.
 
@@ -82,6 +113,13 @@ judged, every call with a row the day before, does not fit this project: on the 
 points from one day to the next, so 10 of those days would have stopped a run with nothing
 wrong. With the 20-view floor the limit in a row can be 5.
 
+**Old titles are not judged.** No old title has 20 or more views a day (on four days in
+late 2026, none of the 170 did): they are redirects with a few readers. They are asked last,
+after every series, and a day that is published stays published, so when the series' calls all
+returned the day it was out before the first old title was asked. When the run's verdict is
+none or some, the old titles' window is recorded with the others, so their answers also count
+only up to the published day and are asked again.
+
 **What it catches and what it does not.** A run made hours early, the usual mistake, is always
 caught: every judged call lacks the day. A run that starts just before the day is published
 loses it for its first calls only: tried on 101 of those days, it was caught from the sixth
@@ -96,9 +134,11 @@ through a later day asks again. The weekly job needs nothing by hand: the next T
 starts at the first missing day.
 
 ## The dry run
-`CANCERPULSE_DRY_RUN=1` sends no request at all: `update` only says what it would fetch, the
+`CANCERPULSE_DRY_RUN=1` sends no request at all: `update` only says what it would fetch (the
+calls of each kind, the windows they go to, and their total against the cap of 7,000), the
 tables as they are are validated, a pack is built with carry-over and checked, and nothing is
-delivered.
+delivered. `cancerpulse update --through <day> --dry-run --cap-analytics 7000` gives the same
+plan for any day.
 
 ## Costs
 None in money: the job runs on the maintainer's computer, and storage on the dataset hosts is
