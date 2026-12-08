@@ -186,6 +186,14 @@ def series_values(record: dict[str, Any]) -> dict[date, int]:
     return out
 
 
+def error_words(exc: Exception) -> str:
+    """An error in a few words for a log line: the HTTP status when there is one, else the
+    error's kind. Never its text: a request error's text carries the address it asked, and with
+    it a title, and the logs hold ids and counts only."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"HTTP {status}" if status else type(exc).__name__
+
+
 @dataclass(frozen=True)
 class Series:
     qid: str
@@ -304,7 +312,7 @@ def run_views(
             return progress
         except Exception as exc:  # one bad answer must not stop the run
             progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
-            say(f"{s.project} {s.qid}: {exc}")
+            say(f"{s.project} {s.qid}: {error_words(exc)}")
             continue
         progress.done += 1
         progress.calls += calls

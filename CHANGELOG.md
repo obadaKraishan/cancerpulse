@@ -21,7 +21,19 @@ All notable changes to CancerPulse are listed here. The format follows
   the tables can never hold a zero for a day the API had not published. The thresholds and the
   704 stored days they were measured on are in `docs/automation.md`.
 
+- `cancerpulse update --dry-run` counts every call a run would make: the series, the old titles
+  (and the day they are asked from), the totals and the automated totals, the calls of each
+  window and their total; with `--cap-analytics` it says whether that total is within the cap.
+
 ### Changed
+- **Each call of the weekly update asks from the day after its own last stored day** (a series
+  or an old title never fetched: the whole span). Before, every call asked for the days after
+  the last window's folder. A week is the same as before when nothing went wrong; an old title
+  is caught up from where its answers stop; and after a run that a cap stopped, the calls that
+  were stored ask only the new days and the others from their own last day. What each call asks
+  for is in `docs/automation.md`.
+- The weekly pull request is opened as a draft and the files are then committed to it, so it is
+  a draft on the dataset's page until the maintainer publishes it (`docs/publish.md`).
 - Documents: the data card of version 0.1.0 (`docs/data-card.md`), how versions are published and
   what the maintainer checks before merging a weekly pull request (`docs/publish.md`), and the
   method and the topic set as released (rename checks, provenance, the series left out, the
@@ -31,13 +43,36 @@ All notable changes to CancerPulse are listed here. The format follows
   description.
 
 ### Fixed
+- **The weekly update asks for the renamed series' old titles.** Version 0.1.0 joins the views
+  of 170 old titles to 163 renamed series, but the weekly update asked only for the series' own
+  titles, so every day after 2026-12-03 lacked them (they carried 8.2% of those series' views in
+  the last four weeks of 0.1.0). `cancerpulse update` now makes one call per old title, stored
+  as the backfill stored them, and the tables read an old title from every window that holds an
+  answer for it. A table is no longer built when an old title's answers do not reach the span's
+  last day. Version 0.1.1 as first proposed (2026-12-08, through 2026-12-07) had the gap on its
+  four new days: its pull request was closed unmerged, no released file ever held it, and 0.1.1
+  is built again by the next weekly run.
+- A run of `cancerpulse update` that a call cap stops, or in which a call failed, exits with
+  code 4 (3 after a refusal by the source) and says that no table should be built. Before, it
+  exited 0, and the window it had begun counted as fetched for every series once its folder
+  existed, so the series left out would never have been asked for those days.
+- The line a failed call prints names the series by its ids and gives the HTTP status or the
+  kind of error, not the error's text, which carries the address asked and with it a title.
 - A weekly version's card is written for release. The weekly build passes `--final`, and
   `release build` refuses a draft card when the previous pack's card is final. Version 0.1.1 was
-  first delivered with a draft card; its card was corrected in the pull request before the merge,
-  and no data file changed.
+  first proposed with a draft card, corrected in that pull request before it was closed.
 - The field text of `series.last_day` names no version and no date: the span's last day is in
   `manifest.json` (`span.end`) and on the data card. `fields.csv` and the workbook's Fields sheet
-  carry the new text from version 0.1.2.
+  carry the new text from version 0.1.1.
+
+### Known issues
+- **Three old titles are added twice.** In the rename checks of version 0.1.0, three old titles
+  were moved into their present title twice, so each is listed twice among the 173 joins (170
+  old titles), and the tables add every join. Three of the 5,892 series (in two core
+  Wikipedias) therefore count those old titles' views twice on every day: 117,477 views over
+  the span, between 8% and 36% of those three series' totals, and 42 views in the last four
+  weeks of 0.1.0. The weekly update joins the new days the same way, so the three series have
+  no step. Not changed here: a correction changes those series' rows back to 2015.
 
 ## [0.1.0] - 2026-12-05
 

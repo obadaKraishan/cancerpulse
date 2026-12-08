@@ -656,31 +656,65 @@ def cmd_cover(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     return 0
 
 
+def old_titles_of(root: Path, series: list[backfill.Series]) -> list[update.OldTitle]:
+    """The old titles the tables join to the released series (the renames file's joins), each
+    once: the update asks for their views as it does for the series'."""
+    found = tables.read_renames(build_dir(root) / "renames" / "renames.json", raw_dir(root))
+    kept = {(s.qid, s.project) for s in series}
+    return sorted(
+        {
+            update.OldTitle(qid, project, r.old_title)
+            for (qid, project), joins in found.joins.items()
+            if (qid, project) in kept
+            for r in joins
+        },
+        key=lambda o: (o.project, o.qid, o.title),
+    )
+
+
 def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
-    """Fetch the days after the last one stored (``--dry-run``: say what it would fetch). Exit
-    75 when the last day did not come back for every call (the day check): the API had not
-    published it, so no table should be built and a later run asks for it again."""
+    """Fetch the days after the last one stored (``--dry-run``: say what it would fetch, and
+    whether its calls are within ``--cap-analytics``). Exit 75 when the last day did not come
+    back for every call (the day check): the API had not published it, so no table should be
+    built and a later run asks for it again. Exit 4 when a cap stopped the calls or a call
+    failed, and 3 when the source refused: what is stored counts, and the next run asks the
+    rest."""
     root = Path(args.root)
     raw = raw_dir(root)
     rows, _ = tables.released(review.read_series(args.series), build_dir(root))
     series = [backfill.Series(r["qid"], r["project"], r["title"]) for r in rows]
     core = sorted({r["project"] for r in rows if r.get("core") == "1"})
+    old_titles = old_titles_of(root, series)
     through = date.fromisoformat(args.through)
     if args.dry_run:
-        say(json.dumps(update.plan(raw, series, through, core)))
+        planned = update.plan(raw, series, through, core, old_titles)
+        if args.cap_analytics is not None:
+            planned["cap_analytics"] = args.cap_analytics
+            planned["within_cap"] = planned["calls"] <= args.cap_analytics
+        say(json.dumps(planned))
         say("dry run: no request sent")
         return 0
     if in_quiet_window():
         say("Mondays 10:30-13:00 Central are kept free for another project's weekly job.")
         return 5
     client = make_client(args, session)
-    out = update.run(client, raw, build_dir(root), series, through, say=say, core=core)
+    out = update.run(client, raw, build_dir(root), series, through, say=say, core=core,
+                     old_titles=old_titles)  # fmt: skip
     say(json.dumps(out))
     say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
     check = out.get("day_check") or {}
     if check.get("verdict") in ("none", "some", "asked before"):
         say(update.not_published_message(check))
         return update.EXIT_DAY_NOT_PUBLISHED
+    if out.get("stopped"):
+        say(update.stopped_message(out["stopped"]))
+        return 3 if out["stopped"].startswith("SourceBlocked") else 4
+    failed = sum(
+        (out.get(kind) or {}).get("failures", 0) for kind in ("new_series", "views", "old_titles")
+    )
+    if failed:
+        say(update.failed_message(failed))
+        return 4
     return 0
 
 

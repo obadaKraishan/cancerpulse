@@ -5,9 +5,10 @@ How CancerPulse versions reach Hugging Face, Kaggle and Zenodo, and what the mai
 ## Weekly versions (0.1.1, 0.1.2, …)
 
 The weekly job ([automation.md](automation.md)) runs on Tuesdays at 10:17 Central on the
-maintainer's computer. It fetches the new days, rebuilds and validates the tables, builds the
-next patch version with every unchanged file carried over byte for byte, checks it, and opens a
-**draft pull request** on the Hugging Face dataset with only the files that are new or changed.
+maintainer's computer. It fetches the new days of every series and of the renamed series' old
+titles, rebuilds and validates the tables, builds the next patch version with every unchanged
+file carried over byte for byte, checks it, and opens a **draft pull request** on the Hugging
+Face dataset with only the files that are new or changed.
 It uses its own token, which can read the dataset and open pull requests and nothing else.
 
 Before merging, the maintainer opens the pull request and checks:
@@ -27,9 +28,19 @@ tagged, and get no Zenodo record and no Kaggle version.
 mounted, the repository not on a clean `main`, the shared Wikimedia lock busy for a minute, under
 5 GiB free, a token that can do more than read and open pull requests, a pull request still open
 on the dataset, or main not holding the previous pack by hash. A start missed while the computer
-sleeps runs when it wakes. The next run fetches every day since the last one stored, in one
-window, so no day is lost. If something looks wrong, he closes the
-pull request instead; the next Tuesday's run starts from `main` again.
+sleeps runs when it wakes. In the next run each call asks for every day since its own last
+stored day, so no day is lost.
+
+**When something looks wrong,** he closes the pull request instead of merging it, and the
+delivery is marked as withdrawn in the job's record of deliveries; the next Tuesday's run then
+builds the same version number again from `main`. Closing alone is not enough: the job does not
+build a version twice while its delivery stands. Version 0.1.1 went this way: its first pull
+request (2026-12-08, through 2026-12-07) lacked the old titles' views of the 163 renamed series
+on its four new days, was closed unmerged, and 0.1.1 is the following run's version.
+
+**When a cap stops the calls,** the run stops at the step 'update' (exit code 4) and builds no
+table; the next run asks the calls that were left from their own last stored day
+([what each call asks for](automation.md#what-each-call-asks-for)).
 
 **When Wikimedia has not published the last day yet,** the run stops after its calls (exit code
 75) and builds no table: a call made too early looks like a page nobody read that day, and the

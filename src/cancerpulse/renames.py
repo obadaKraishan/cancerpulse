@@ -139,6 +139,34 @@ def check(
             "outcome": dict(outcome), "stopped": stopped, "results": results}  # fmt: skip
 
 
+def fetch_old_title(
+    client: WikimediaClient,
+    raw: Path,
+    project: str,
+    qid: str,
+    title: str,
+    start: date,
+    end: date,
+) -> str:
+    """Fetch one old title's views for a span, once (the file is named by the item's id and a
+    hash of the title). Returns ``exists`` when it is stored already, else the HTTP status.
+    The backfill and the weekly update both store old titles through this."""
+    path = backfill.old_title_path(raw, start, end, project, qid, title)
+    if path.exists():
+        return "exists"
+    resp = client.get(pageviews.per_article_url(project, title, start, end))
+    if resp.status_code not in (200, 404):
+        resp.raise_for_status()
+    backfill.write_gz(path, {
+        "project": project, "qid": qid, "title": title,
+        "start": start.isoformat(), "end": end.isoformat(), "agent": "user",
+        "access": "all-access", "status": resp.status_code,
+        "retrieved": client.last_when,
+        "body": resp.json() if resp.status_code == 200 else None,
+    })  # fmt: skip
+    return str(resp.status_code)
+
+
 def fetch_old_views(
     client: WikimediaClient,
     raw: Path,
@@ -151,18 +179,8 @@ def fetch_old_views(
     joins = []
     for r in results:
         for old in r.get("old_titles", []):
+            fetch_old_title(client, raw, r["project"], r["qid"], old["title"], start, end)
             path = backfill.old_title_path(raw, start, end, r["project"], r["qid"], old["title"])
-            if not path.exists():
-                resp = client.get(pageviews.per_article_url(r["project"], old["title"], start, end))
-                if resp.status_code not in (200, 404):
-                    resp.raise_for_status()
-                backfill.write_gz(path, {
-                    "project": r["project"], "qid": r["qid"], "title": old["title"],
-                    "start": start.isoformat(), "end": end.isoformat(), "agent": "user",
-                    "access": "all-access", "status": resp.status_code,
-                    "retrieved": client.last_when,
-                    "body": resp.json() if resp.status_code == 200 else None,
-                })  # fmt: skip
             joins.append({"qid": r["qid"], "project": r["project"], "old_title": old["title"],
                           "moved": old["moved"], "path": str(path.relative_to(raw))})  # fmt: skip
     say(f"old titles: {len(joins)} joined")
