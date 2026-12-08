@@ -408,6 +408,7 @@ def build(
         "csv_layout": "daily tables gzipped by year; topics, series and calendar plain",
         "previous_version": previous.name if previous is not None else None,
         "carried_over": w.carried,
+        "corrections": corrections(version),
         "rows": rows,
         "files": sorted(w.files, key=lambda f: f["path"]),
     }
@@ -624,8 +625,41 @@ def breaks_text(f: dict[str, Any]) -> str:
     )
 
 
+#: Corrections of values that a released version held: the version that carries the correction,
+#: and one sentence for the data card (it stays in every later card) and for that version's
+#: pull request. Counts only.
+CORRECTIONS: tuple[tuple[str, str], ...] = (
+    (
+        "0.1.1",
+        "Version 0.1.1 corrects three series (in two Wikipedias): version 0.1.0 had added the "
+        "views of one old title twice to each, because the article had been moved into its "
+        "present title twice. Their daily views from 2015 on and their `series.total_views` "
+        "are lower than in 0.1.0, by 8%, 20% and 36% of those totals; no other series and no "
+        "other row changed.",
+    ),
+)
+
+
+def version_numbers(version: str) -> tuple[int, int, int]:
+    """MAJOR, MINOR, PATCH at the start of a version's name (a trial build's name goes on)."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 0, 0)
+
+
+def corrections(version: str, earlier: bool = False) -> list[str]:
+    """The corrections ``version`` carries; with ``earlier``, those of earlier versions too
+    (what a card names: a reader of any later version should know what an old one held)."""
+    here = version_numbers(version)
+    return [
+        text for made, text in CORRECTIONS
+        if version_numbers(made) == here or (earlier and version_numbers(made) < here)
+    ]  # fmt: skip
+
+
 def card_text(f: dict[str, Any]) -> str:
     rows, sz = f["rows"], f["sizes"]
+    corrected = corrections(f["version"], earlier=True)
+    corrections_note = f"\n**Corrections.** {' '.join(corrected)}\n" if corrected else ""
     draft = f.get("draft", True)
     configs = "\n".join(
         f'  - config_name: {t}\n    data_files: "data/{t}{"_*" if t == YEARLY_PARQUET else ""}'
@@ -823,7 +857,7 @@ step in this dataset's articles, raw and net of season.
 New days are added each week as a patch version (0.1.1, 0.1.2, …), proposed as a pull request
 on this page and published when the maintainer merges it; only files whose rows changed are
 replaced. Minor versions (0.2.0, …) are tagged and archived with the code.
-
+{corrections_note}
 ## Licenses
 
 Data: CC0 1.0. Code: Apache-2.0 ({REPO_URL}). See `LICENSES.md`.
