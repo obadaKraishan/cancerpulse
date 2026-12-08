@@ -9,14 +9,16 @@ The language series: views of the article's title from its first day with views 
 last day; the API leaves out days without views, which are zeros. A renamed article's old
 titles (found in the move log) add their views: before the move, the old title's views are the
 article's; after it, the old title is a redirect whose readers reach the article
-(NewsAttention's method). The day of the move counts both titles.
+(NewsAttention's method). The day of the move counts both titles. An old title's views come
+from every window that holds an answer for it (the backfill's and each weekly update's), and a
+build stops when they do not reach the span's last day, as it does for the series itself.
 """
 
 from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -49,7 +51,7 @@ Say = Callable[[str], None]
 class Rename:
     old_title: str
     moved: date
-    path: Path  # the old title's raw answer
+    path: Path  # the old title's first raw answer (the backfill's), as the renames file names it
 
 
 @dataclass
@@ -77,14 +79,40 @@ def read_renames(path: Path | None, raw: Path) -> Renames:
     return out
 
 
-def joined_values(values: dict[date, int], renames: list[Rename]) -> dict[date, int]:
+def old_title_values(
+    raw: Path,
+    windows: list[tuple[date, date]],
+    cover: backfill.Cover | None,
+    key: tuple[str, str],
+    rename: Rename,
+    end: date,
+) -> dict[date, int]:
+    """One old title's views from every window that holds an answer for it (the backfill's and
+    each weekly update's; :func:`backfill.old_title_path` names them). A window in ``cover``
+    counts only up to its published day. Raises when the answers do not reach ``end``: a series
+    is never built without its old titles' days, and no day they were asked too early for
+    becomes a day without their views."""
+    qid, project = key
+    values, _, reach = backfill.merged_values(
+        raw, windows,
+        lambda a, b: backfill.old_title_path(raw, a, b, project, qid, rename.old_title),
+        cover,
+    )  # fmt: skip
+    if reach is None or reach < end:
+        raise FileNotFoundError(
+            f"no raw answer up to {end} for an old title of {key}: run the update"
+            + _too_early(cover)
+        )
+    return values
+
+
+def joined_values(values: dict[date, int], olds: Iterable[dict[date, int]]) -> dict[date, int]:
     """Add each old title's views to the series (all of them: before the move they were the
-    article's, after it they reach the article through the redirect)."""
+    article's, after it they reach the article through the redirect). ``olds``: one set of
+    views for each join of the renames file, in its order."""
     out = dict(values)
-    for r in renames:
-        if not r.path.exists():
-            continue
-        for d, v in backfill.series_values(backfill.read_record(r.path)).items():
+    for old in olds:
+        for d, v in old.items():
             out[d] = out.get(d, 0) + v
     return out
 
@@ -154,7 +182,9 @@ def build_language(
                     f"no raw answer up to {end} for {key}: run the backfill" + _too_early(cover)
                 )
             joins = renames.joins.get(key, [])
-            values = joined_values(own, joins)
+            values = joined_values(
+                own, [old_title_values(raw, windows, cover, key, r, end) for r in joins]
+            )
             values = {d: v for d, v in values.items() if d <= end}
             first, views = daily_rows(values, end)
             status = 200 if answered == 200 or views else 404
