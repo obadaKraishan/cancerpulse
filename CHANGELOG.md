@@ -15,7 +15,7 @@ All notable changes to CancerPulse are listed here. The format follows
 - The day check: after its calls, `cancerpulse update` says whether the span's last day came
   back for every call, for none or for some (the series' views, each Wikipedia's total and the
   core Wikipedias' automated totals, each series judged against its own day before when it had
-  20 or more views then). On none or some it stops with exit code 75, builds on nothing, and
+  20 or more views then). On none or some it stops with exit code 75, no table is built, and it
   records the window once (`unpublished/<window>.json` next to the stored answers): the window
   then counts only up to its published day, so the next run asks for the missing days again and
   the tables can never hold a zero for a day the API had not published. The thresholds and the
