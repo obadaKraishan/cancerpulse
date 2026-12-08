@@ -12,6 +12,14 @@ All notable changes to CancerPulse are listed here. The format follows
   (monthly), each file's description and its columns' descriptions (81 columns in nine CSV
   files), and the page's visibility (public). The folder holds no cover image: a metadata update
   would send it cropped at fixed pixels, so the cover is set by hand on the website.
+- The day check: after its calls, `cancerpulse update` says whether the span's last day came
+  back for every call, for none or for some (the series' views, each Wikipedia's total and the
+  core Wikipedias' automated totals, each series judged against its own day before when it had
+  20 or more views then). On none or some it stops with exit code 75, no table is built, and it
+  records the window once (`unpublished/<window>.json` next to the stored answers): the window
+  then counts only up to its published day, so the next run asks for the missing days again and
+  the tables can never hold a zero for a day the API had not published. The thresholds and the
+  704 stored days they were measured on are in `docs/automation.md`.
 
 ### Changed
 - Documents: the data card of version 0.1.0 (`docs/data-card.md`), how versions are published and

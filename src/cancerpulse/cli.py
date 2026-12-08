@@ -657,7 +657,9 @@ def cmd_cover(args: argparse.Namespace, say: Say, session: Any = None) -> int:
 
 
 def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
-    """Fetch the days after the last one stored (``--dry-run``: say what it would fetch)."""
+    """Fetch the days after the last one stored (``--dry-run``: say what it would fetch). Exit
+    75 when the last day did not come back for every call (the day check): the API had not
+    published it, so no table should be built and a later run asks for it again."""
     root = Path(args.root)
     raw = raw_dir(root)
     rows, _ = tables.released(review.read_series(args.series), build_dir(root))
@@ -675,6 +677,10 @@ def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     out = update.run(client, raw, build_dir(root), series, through, say=say, core=core)
     say(json.dumps(out))
     say(f"session: {client.budget.calls:,} calls, {client.budget.bytes_used:,} bytes")
+    check = out.get("day_check") or {}
+    if check.get("verdict") in ("none", "some", "asked before"):
+        say(update.not_published_message(check))
+        return update.EXIT_DAY_NOT_PUBLISHED
     return 0
 
 

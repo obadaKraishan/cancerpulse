@@ -82,29 +82,68 @@ def window_folders(raw: Path, folder: str = "views") -> list[tuple[date, date]]:
     return sorted(out)
 
 
+#: Windows fetched before the API had published their last days: one record each, written once
+#: by the update's day check (``raw/unpublished/<start>_<end>.json``). No raw answer is changed.
+UNPUBLISHED = "unpublished"
+
+Cover = dict[tuple[date, date], date]
+
+
+def unpublished_path(raw: Path, start: date, end: date) -> Path:
+    return raw / UNPUBLISHED / f"{window(start, end)}.json"
+
+
+def window_cover(raw: Path) -> Cover:
+    """The windows that do not cover every day they asked for, each with the last day it does
+    cover (``published_through`` in its record; the day before its start when it covers none).
+
+    The API answers a range with the days it has, so an answer fetched before a day was
+    published looks like one for a page nobody read that day. A window with a record here ends,
+    for every reader of the store, at its published day: the days after it count as not
+    fetched, never as zeros. A window without a record covers every day to its end."""
+    base = raw / UNPUBLISHED
+    out: Cover = {}
+    for path in sorted(base.glob("*.json")) if base.exists() else []:
+        m = WINDOW_RE.match(path.stem)
+        if m:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            out[(date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2)))] = (
+                date.fromisoformat(record["published_through"])
+            )
+    return out
+
+
 class Gap(ValueError):
     """A series' windows leave days out."""
 
 
 def merged_values(
-    raw: Path, windows: list[tuple[date, date]], path_of: Callable[[date, date], Path]
+    raw: Path,
+    windows: list[tuple[date, date]],
+    path_of: Callable[[date, date], Path],
+    cover: Cover | None = None,
 ) -> tuple[dict[date, int], int | None, date | None]:
     """Views from every window that holds an answer, the best status (200 over 404) and the
-    last day covered. A later window overrides an earlier one on days both hold. Raises
-    :class:`Gap` when the windows found leave days out between START and the last day."""
+    last day covered. A later window overrides an earlier one on days both hold. A window in
+    ``cover`` (:func:`window_cover`) counts only up to its published day. Raises :class:`Gap`
+    when the windows found leave days out between START and the last day."""
+    cover = cover or {}
     values: dict[date, int] = {}
     status: int | None = None
     covered: list[tuple[date, date]] = []
     for start, end in windows:
+        last = min(end, cover.get((start, end), end))
+        if last < start:  # fetched before any of its days was published
+            continue
         path = path_of(start, end)
         if not path.exists():
             continue
         record = read_record(path)
         status = 200 if 200 in (status, record.get("status")) else record.get("status")
-        for d in [d for d in values if start <= d <= end]:
+        for d in [d for d in values if start <= d <= last]:
             del values[d]
-        values.update(series_values(record))
-        covered.append((start, end))
+        values.update({d: v for d, v in series_values(record).items() if d <= last})
+        covered.append((start, last))
     if not covered:
         return {}, None, None
     reach = START - timedelta(days=1)
