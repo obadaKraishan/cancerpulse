@@ -18,7 +18,10 @@ Before merging, the maintainer opens the pull request and checks:
 2. **the counts** in the description: the span's last day is the day before the run; the rows of
    `views_language_daily` and `totals_daily` grew by about one week (about 41,000 and 1,460 rows);
    `topics`, `series` and `calendar` did not change unless a session changed them; files changed
-   are the current year's and the documents, and none was removed;
+   are the current year's and the documents, and none was removed. A version that corrects
+   earlier values replaces the files of the years it touches too; its description then ends
+   with "Correction:" and the sentence the data card carries (version 0.1.1 replaces every
+   year's `views_language_daily` file for three corrected series);
 3. the job's notification or the repository's issues show no stop.
 
 Then he publishes the draft and merges it; the merge is the release. Weekly versions are not

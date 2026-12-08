@@ -43,6 +43,19 @@ All notable changes to CancerPulse are listed here. The format follows
   description.
 
 ### Fixed
+- **Each old title of a renamed series counts once. Version 0.1.0 added three old titles twice;
+  corrected in 0.1.1.** Three articles had been moved into their present title twice, so the
+  rename checks list their old title twice among the 173 joins (170 old titles), and the tables
+  added every listing. Three of the 5,892 series (in two core Wikipedias) therefore held one old
+  title's views twice. Their `series.total_views`: Q181876 in `ar.wikipedia` (187,130 in 0.1.0,
+  172,452 corrected, 8% fewer); Q47912 in `uk.wikipedia` (375,924 in 0.1.0, 301,687 corrected,
+  20% fewer); Q974135 in `uk.wikipedia` (78,780 in 0.1.0, 50,218 corrected, 36% fewer). That is
+  117,477 views fewer in all, and 9,095 of their 12,522 daily rows are lower, in every year from
+  2015. No other series and no other row changes: the other 5,889 series are equal in every
+  column and the other 19,447,923 daily rows are equal. Because those three series have rows in
+  every year, version 0.1.1 replaces every year's `views_language_daily` file (about 34 of the 55
+  files, where a usual week replaces about 12). The data card's "Updates" section names the
+  correction from 0.1.1 on, and so does the pull request of 0.1.1.
 - **The weekly update asks for the renamed series' old titles.** Version 0.1.0 joins the views
   of 170 old titles to 163 renamed series, but the weekly update asked only for the series' own
   titles, so every day after 2026-12-03 lacked them (they carried 8.2% of those series' views in
@@ -64,15 +77,6 @@ All notable changes to CancerPulse are listed here. The format follows
 - The field text of `series.last_day` names no version and no date: the span's last day is in
   `manifest.json` (`span.end`) and on the data card. `fields.csv` and the workbook's Fields sheet
   carry the new text from version 0.1.1.
-
-### Known issues
-- **Three old titles are added twice.** In the rename checks of version 0.1.0, three old titles
-  were moved into their present title twice, so each is listed twice among the 173 joins (170
-  old titles), and the tables add every join. Three of the 5,892 series (in two core
-  Wikipedias) therefore count those old titles' views twice on every day: 117,477 views over
-  the span, between 8% and 36% of those three series' totals, and 42 views in the last four
-  weeks of 0.1.0. The weekly update joins the new days the same way, so the three series have
-  no step. Not changed here: a correction changes those series' rows back to 2015.
 
 ## [0.1.0] - 2026-12-05
 

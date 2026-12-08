@@ -557,9 +557,9 @@ def test_the_tables_join_an_old_title_across_the_backfill_and_a_weekly_window(
     # every day of the renamed series carries its old title, on both sides of every window
     assert {views[("Q1", d)] for d in span(START, DAY)} == {BUSY + QUIET}
     assert {views[("Q2", d)] for d in span(START, DAY)} == {BUSY}
-    # a row the renames file lists twice is added twice, before and after: no step in the series
+    # an old title the renames file lists twice (moved into the title twice) still counts once
     twice = language(raw, series, DAY, joined(old, date(2015, 7, 8)), tmp_path / "w.parquet")
-    assert {twice[("Q1", d)] for d in span(START, DAY)} == {BUSY + 2 * QUIET}
+    assert twice == views and {twice[("Q1", d)] for d in span(START, DAY)} == {BUSY + QUIET}
     # a series that was not renamed is untouched by the old titles' window
     assert tables.old_title_values(
         raw, backfill.window_folders(raw), {}, ("Q1", "en.wikipedia"), joined(old).joins[

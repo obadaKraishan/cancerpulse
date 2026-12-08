@@ -11,7 +11,9 @@ titles (found in the move log) add their views: before the move, the old title's
 article's; after it, the old title is a redirect whose readers reach the article
 (NewsAttention's method). The day of the move counts both titles. An old title's views come
 from every window that holds an answer for it (the backfill's and each weekly update's), and a
-build stops when they do not reach the span's last day, as it does for the series itself.
+build stops when they do not reach the span's last day, as it does for the series itself. Each
+old title of a series counts once, however often the renames file lists it (an article moved
+into its present title twice is listed twice).
 """
 
 from __future__ import annotations
@@ -79,6 +81,17 @@ def read_renames(path: Path | None, raw: Path) -> Renames:
     return out
 
 
+def once_each(joins: Iterable[Rename]) -> list[Rename]:
+    """A series' joins with each old title once, in the file's order. The move log has one
+    entry for every move, so an article moved into its present title twice from the same old
+    title is listed twice; the old title's views are still one set of views. (Version 0.1.0
+    added every listing, and so counted three old titles twice.)"""
+    first: dict[str, Rename] = {}
+    for r in joins:
+        first.setdefault(r.old_title, r)
+    return list(first.values())
+
+
 def old_title_values(
     raw: Path,
     windows: list[tuple[date, date]],
@@ -109,7 +122,7 @@ def old_title_values(
 def joined_values(values: dict[date, int], olds: Iterable[dict[date, int]]) -> dict[date, int]:
     """Add each old title's views to the series (all of them: before the move they were the
     article's, after it they reach the article through the redirect). ``olds``: one set of
-    views for each join of the renames file, in its order."""
+    views for each old title of the series (:func:`once_each`)."""
     out = dict(values)
     for old in olds:
         for d, v in old.items():
@@ -183,7 +196,7 @@ def build_language(
                 )
             joins = renames.joins.get(key, [])
             values = joined_values(
-                own, [old_title_values(raw, windows, cover, key, r, end) for r in joins]
+                own, [old_title_values(raw, windows, cover, key, r, end) for r in once_each(joins)]
             )
             values = {d: v for d, v in values.items() if d <= end}
             first, views = daily_rows(values, end)

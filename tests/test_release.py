@@ -284,6 +284,34 @@ def test_final_card_has_no_draft(made):
     assert any("not marked DRAFT" in p for p in release.check(out, assets=assets))
 
 
+def test_a_correction_is_on_the_card_from_its_version_on_and_in_that_versions_manifest(made):
+    make, _, assets = made
+    final = {**FACTS, "draft": False}
+    first, m0 = make("0.1.0", facts=final)
+    assert "Corrections" not in (first / "README.md").read_text() and m0["corrections"] == []
+    second, m1 = make("0.1.1", previous=first, facts=final)
+    card = (second / "README.md").read_text()
+    (sentence,) = m1["corrections"]
+    assert sentence.startswith("Version 0.1.1 corrects three series (in two Wikipedias): ")
+    assert "added the views of one old title twice" in sentence
+    assert sentence.endswith("no other series and no other row changed.")
+    # one paragraph under "Updates", before "Licenses"; the headings and the check are as before
+    assert f"\n\n**Corrections.** {sentence}\n\n## Licenses" in card
+    assert card.index("## Updates") < card.index("**Corrections.**") < card.index("## Licenses")
+    assert release.check(second, assets=assets, final=True) == []
+    # a later version's card still names it; its manifest carries only its own corrections
+    third, m2 = make("0.1.2", previous=second, facts=final)
+    assert sentence in (third / "README.md").read_text() and m2["corrections"] == []
+    # a trial build of 0.1.1 is a build of 0.1.1
+    assert release.corrections("0.1.1-dryrun-2026-12-08T2256Z") == [sentence]
+    assert release.version_numbers("0.2.0") == (0, 2, 0) and release.version_numbers("x") == (
+        0,
+        0,
+        0,
+    )
+    assert release.corrections("0.1.0", earlier=True) == []
+
+
 def test_a_draft_card_is_refused_after_a_final_one(made):
     make, _, assets = made
     final, _ = make("0.1.0", facts={**FACTS, "draft": False})
