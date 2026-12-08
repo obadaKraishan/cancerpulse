@@ -507,6 +507,16 @@ def stopped_message(stopped: str) -> str:
     )
 
 
+def failed_message(failed: int) -> str:
+    """What a run whose calls did not all succeed leaves behind, in plain words."""
+    calls = "1 call" if failed == 1 else f"{failed:,} calls"
+    return (
+        f"{calls} failed (each is named above by its ids, with the HTTP status or the kind of "
+        "error). No table should be built: the tables need every call's answer. The next run "
+        "asks a failed call again, from the day after its own last stored day."
+    )
+
+
 def run_old_titles(
     client: WikimediaClient,
     raw: Path,

@@ -676,8 +676,9 @@ def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Fetch the days after the last one stored (``--dry-run``: say what it would fetch, and
     whether its calls are within ``--cap-analytics``). Exit 75 when the last day did not come
     back for every call (the day check): the API had not published it, so no table should be
-    built and a later run asks for it again. Exit 4 when a cap stopped the calls and 3 when the
-    source refused: what is stored counts, and the next run asks the rest."""
+    built and a later run asks for it again. Exit 4 when a cap stopped the calls or a call
+    failed, and 3 when the source refused: what is stored counts, and the next run asks the
+    rest."""
     root = Path(args.root)
     raw = raw_dir(root)
     rows, _ = tables.released(review.read_series(args.series), build_dir(root))
@@ -708,6 +709,12 @@ def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     if out.get("stopped"):
         say(update.stopped_message(out["stopped"]))
         return 3 if out["stopped"].startswith("SourceBlocked") else 4
+    failed = sum(
+        (out.get(kind) or {}).get("failures", 0) for kind in ("new_series", "views", "old_titles")
+    )
+    if failed:
+        say(update.failed_message(failed))
+        return 4
     return 0
 
 

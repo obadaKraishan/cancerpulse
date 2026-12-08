@@ -69,7 +69,9 @@ day: the build stops with "no raw answer up to … for an old title of …".
 
 **A run that a cap stops** ends its calls there. `update` exits with **code 4** (3 after a
 refusal by the source), the job stops at the step 'update' and builds no table. What is stored
-stays and counts for its own call, so the next run asks nothing twice and skips nothing.
+stays and counts for its own call, so the next run asks nothing twice and skips nothing. A run
+in which **a single call failed** goes on with the other calls and then exits with code 4 too:
+its line in the log names the call by its ids, and the next run asks it again.
 
 ## The day check
 The Analytics API answers a range of days with the days it has. A call made before a day is

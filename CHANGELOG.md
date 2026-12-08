@@ -52,10 +52,10 @@ All notable changes to CancerPulse are listed here. The format follows
   last day. Version 0.1.1 as first proposed (2026-12-08, through 2026-12-07) had the gap on its
   four new days: its pull request was closed unmerged, no released file ever held it, and 0.1.1
   is built again by the next weekly run.
-- A run of `cancerpulse update` that a call cap stops exits with code 4 (3 after a refusal by the
-  source) and says that no table should be built. Before, it exited 0, and the window it had
-  begun counted as fetched for every series once its folder existed, so the series left out
-  would never have been asked for those days.
+- A run of `cancerpulse update` that a call cap stops, or in which a call failed, exits with
+  code 4 (3 after a refusal by the source) and says that no table should be built. Before, it
+  exited 0, and the window it had begun counted as fetched for every series once its folder
+  existed, so the series left out would never have been asked for those days.
 - The line a failed call prints names the series by its ids and gives the HTTP status or the
   kind of error, not the error's text, which carries the address asked and with it a title.
 - A weekly version's card is written for release. The weekly build passes `--final`, and

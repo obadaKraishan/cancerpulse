@@ -813,3 +813,15 @@ def test_the_command_stops_with_4_when_a_cap_ends_the_calls(tmp_path, monkeypatc
     assert "the next run asks every call from the day after its own last stored day" in said[-1]
     code, said, session = command(api(DAY, quiet={"Old1"}))  # the same day, without the cap
     assert code == 0 and len(session.calls) == 21  # the twenty series left and the old title
+
+
+def test_the_command_stops_with_4_when_a_call_failed(tmp_path, monkeypatch):
+    command = command_world(tmp_path, monkeypatch)
+    code, said, session = command(api(DAY, refused={"T7", "Old1"}))
+    assert code == 4 and len(session.calls) == 33
+    assert "en.wikipedia Q7: HTTP 400" in said and "old title of en.wikipedia Q1: HTTP 400" in said
+    assert said[-1].startswith("2 calls failed (each is named above by its ids")
+    assert "No table should be built" in said[-1]
+    assert update.failed_message(1).startswith("1 call failed (")
+    code, said, session = command(api(DAY, quiet={"Old1"}))  # the same day: only the two are asked
+    assert code == 0 and len(session.calls) == 2
