@@ -23,6 +23,7 @@ from cancerpulse import (
     calendar_build,
     country,
     cover,
+    durable,
     events,
     pilot,
     release,
@@ -46,7 +47,6 @@ from cancerpulse.client import (
     WikimediaClient,
     now_utc,
 )
-from cancerpulse.durable import StoreGone
 from cancerpulse.lock import Pacer, WikimediaLock, in_quiet_window
 
 MIN_INTERVAL = 1.05  # seconds between request starts: at most about 57 requests a minute
@@ -904,7 +904,7 @@ def main(argv: Sequence[str] | None = None, say: Say = print, session: Any = Non
     except SourceBlocked as exc:
         say(f"stopped: {exc}")
         return 3
-    except (CallCapReached, StoreGone) as exc:
+    except (CallCapReached, durable.StoreGone) as exc:
         say(f"stopped: {exc}")
         return 4
 

@@ -14,6 +14,7 @@ zero, and nothing is filled in. Each day's extract is a small Parquet file named
 from __future__ import annotations
 
 import json
+import os
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -25,6 +26,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
+
+from cancerpulse import durable
 
 FIRST_DAY = date(2023, 2, 6)
 THRESHOLD = 90
@@ -114,36 +117,59 @@ def extract(
     say: Say = print,
 ) -> dict[str, int]:
     """Extract every day from ``first`` to ``last``; days already extracted from a file of the
-    same size are skipped (so a stopped run resumes). Days with no file are recorded."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    same size are skipped (so a stopped run resumes). Days with no file are recorded.
+
+    A day has no file only when the folders are there to look in: when ``out_dir`` or a source
+    is no longer there (its drive went away, during the run or before it), the run stops with
+    :class:`durable.StoreGone`, and no day is recorded or changed. A source that does not exist
+    at all at the start, not even as a link with nothing behind it, is left out."""
+    durable.make(out_dir)
+    folders = (out_dir, *(s for s in sources if os.path.lexists(s)))
     tally: Counter[str] = Counter()
     day = first
-    while day <= last:
-        stats_path = out_dir / f"{day.isoformat()}.json"
-        path = find_file(sources, day)
-        if path is None:
-            stats_path.write_text(json.dumps({"day": day.isoformat(), "file": False}) + "\n")
-            (out_dir / f"{day.isoformat()}.parquet").unlink(missing_ok=True)
-            tally["no_file"] += 1
+    try:
+        while day <= last:
+            durable.require(*folders)
+            try:
+                outcome = extract_day(sources, qids, day, out_dir, folders)
+            except durable.StoreGone:
+                raise
+            except Exception:
+                durable.require(*folders)
+                raise
+            tally[outcome] += 1
+            if outcome == "read" and tally["read"] % 100 == 0:
+                say(f"country: {tally['read']:,} days read (at {day})")
             day += timedelta(days=1)
-            continue
-        if stats_path.exists():
-            old = json.loads(stats_path.read_text())
-            if old.get("file_bytes") == path.stat().st_size and old.get("qids") == len(qids):
-                tally["skipped"] += 1
-                day += timedelta(days=1)
-                continue
-        table, stats = read_day(path, qids, day)
-        stats.update({"file": True, "source": path.parent.name, "qids": len(qids)})
-        tmp = out_dir / f"{day.isoformat()}.parquet.part"
-        pq.write_table(table, tmp, compression="zstd")
-        tmp.replace(out_dir / f"{day.isoformat()}.parquet")
-        stats_path.write_text(json.dumps(stats) + "\n")
-        tally["read"] += 1
-        if tally["read"] % 100 == 0:
-            say(f"country: {tally['read']:,} days read (at {day})")
-        day += timedelta(days=1)
+    except durable.StoreGone as exc:
+        say(f"country: stopped at {day}, {tally['read']:,} days read: {exc} The next start reads "
+            "only the days left.")  # fmt: skip
+        raise
     return dict(tally)
+
+
+def extract_day(
+    sources: list[Path], qids: set[str], day: date, out_dir: Path, folders: Iterable[Path]
+) -> str:
+    """One day's extract and its counts. Returns ``read``, ``skipped`` or ``no_file``."""
+    stats_path = out_dir / f"{day.isoformat()}.json"
+    path = find_file(sources, day)
+    if path is None:
+        durable.require(*folders)  # a source that went away has no file for any day
+        stats_path.write_text(json.dumps({"day": day.isoformat(), "file": False}) + "\n")
+        (out_dir / f"{day.isoformat()}.parquet").unlink(missing_ok=True)
+        return "no_file"
+    if stats_path.exists():
+        old = json.loads(stats_path.read_text())
+        if old.get("file_bytes") == path.stat().st_size and old.get("qids") == len(qids):
+            return "skipped"
+    table, stats = read_day(path, qids, day)
+    stats.update({"file": True, "source": path.parent.name, "qids": len(qids)})
+    tmp = out_dir / f"{day.isoformat()}.parquet.part"
+    pq.write_table(table, tmp, compression="zstd")
+    tmp.replace(out_dir / f"{day.isoformat()}.parquet")
+    stats_path.write_text(json.dumps(stats) + "\n")
+    return "read"
 
 
 def load(out_dir: Path, pairs: set[tuple[str, str]] | None = None) -> pa.Table:
