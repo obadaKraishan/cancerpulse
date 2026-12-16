@@ -163,7 +163,7 @@ def fetch_old_title(
         "access": "all-access", "status": resp.status_code,
         "retrieved": client.last_when,
         "body": resp.json() if resp.status_code == 200 else None,
-    })  # fmt: skip
+    }, raw)  # fmt: skip
     return str(resp.status_code)
 
 

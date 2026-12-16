@@ -25,6 +25,12 @@ the day before, and no old title has that many (they are redirects with a few re
 They are asked last, after every series, and a day that is published stays published: when the
 series' calls all returned the day, it was out before the first old title was asked. When they
 did not, the old titles' window is recorded with the others.
+
+**When the store goes away during a run** (the drive was disconnected), the run stops at once, in
+whichever kind of call it is: no request is made for an answer that cannot be saved
+(:class:`cancerpulse.durable.StoreGone`). What was stored before counts, each answer for its own
+call, and the next start asks only the rest. The day check is then not made, because there is
+nothing to read.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from cancerpulse import backfill, durable, lock, renames
-from cancerpulse.client import CallCapReached, SourceBlocked, WikimediaClient
+from cancerpulse.client import WikimediaClient
 
 Say = Callable[[str], None]
 PathOf = Callable[[date, date], Path]
@@ -497,8 +503,26 @@ def not_published_message(check: Mapping[str, Any]) -> str:
     return " ".join(lines)
 
 
+#: What the next start does after the store went away: in the run's summary and its message.
+NEXT_START = (
+    "the next start asks only the rest, each call from the day after its own last stored day"
+)
+
+
+def store_gone(stopped: str) -> bool:
+    """A run's ``stopped`` says that the store could not be written, alone or with another
+    reason."""
+    return str(durable.StoreGone()) in stopped
+
+
 def stopped_message(stopped: str) -> str:
     """What a run that could not make every call leaves behind, in plain words."""
+    if store_gone(stopped):
+        return (
+            f"The store could not be written, so the update stopped there ({stopped}) No table "
+            "should be built. The answers stored before count, each for its own call: once the "
+            f"store is back, {NEXT_START}."
+        )
     return (
         f"The update stopped before every call was made ({stopped}) No table should be built. "
         "The answers stored so far count, each for its own call: the next run asks every call "
@@ -526,25 +550,30 @@ def run_old_titles(
     pause: Callable[[], Any] = lock.wait_out_quiet_window,
 ) -> dict[str, Any]:
     """Each old title's views from its own first day to ``through``, one call each, stored as
-    the backfill stores them (:func:`renames.fetch_old_title`). Stops cleanly on a cap or a
-    refusal; one bad answer does not stop the others. The lines hold ids and counts, never a
-    title."""
+    the backfill stores them (:func:`renames.fetch_old_title`). Stops cleanly on a cap, on a
+    refusal and when the store's folder is no longer there; one bad answer does not stop the
+    others. The lines hold ids and counts, never a title."""
     tally: Counter[str] = Counter()
     failures, stopped = 0, ""
-    for i, (o, first) in enumerate(asked, start=1):
-        pause()
-        try:
-            outcome = renames.fetch_old_title(client, raw, o.project, o.qid, o.title, first,
-                                              through)  # fmt: skip
-        except (SourceBlocked, CallCapReached) as exc:
-            stopped = f"{type(exc).__name__}: {exc}"
-            say(f"old titles: stopped at {i - 1:,} of {len(asked):,}: {exc}")
-            break
-        except Exception as exc:  # one bad answer must not stop the run
-            failures += 1
-            say(f"old title of {o.project} {o.qid}: {backfill.error_words(exc)}")
-            continue
-        tally[outcome] += 1
+    try:
+        for o, first in asked:
+            pause()
+            durable.require(raw)
+            try:
+                outcome = renames.fetch_old_title(client, raw, o.project, o.qid, o.title, first,
+                                                  through)  # fmt: skip
+            except backfill.STOPS:
+                raise
+            except Exception as exc:  # one bad answer must not stop the run
+                durable.require(raw)  # but a store that has gone must
+                failures += 1
+                say(f"old title of {o.project} {o.qid}: {backfill.error_words(exc)}")
+                continue
+            tally[outcome] += 1
+    except backfill.STOPS as exc:
+        stopped = f"{type(exc).__name__}: {exc}"
+        at = sum(tally.values()) + failures
+        say(f"old titles: stopped at {at:,} of {len(asked):,}: {exc}")
     say(f"old titles: {dict(sorted(tally.items()))}")
     return {"done": sum(tally.values()), "planned": len(asked), "failures": failures,
             "stopped": stopped, "statuses": dict(sorted(tally.items()))}  # fmt: skip
@@ -564,9 +593,9 @@ def run(
     day came back (``day_check`` in the result; see :func:`window_check`).
 
     The order: the series never fetched (the whole span), each Wikipedia's totals, the core
-    Wikipedias' automated totals (``core``), the series, and last the old titles. A cap or a
-    refusal ends the calls there (``stopped`` in the result): what is stored stays and counts
-    for its own call, and the next run asks the rest."""
+    Wikipedias' automated totals (``core``), the series, and last the old titles. A cap, a
+    refusal or a store that has gone ends the calls there (``stopped`` in the result): what is
+    stored stays and counts for its own call, and the next run asks the rest."""
     a = asks(raw, series, through, core, old_titles)
     out: dict[str, Any] = {"plan": summary(a, len(series), through)}
     cover = backfill.window_cover(raw)
@@ -605,7 +634,7 @@ def run(
                 written.add(first)
                 tally.update(backfill.run_totals(client, raw, projects, first, through, agent,
                                                  say=say))  # fmt: skip
-        except (SourceBlocked, CallCapReached) as exc:
+        except backfill.STOPS as exc:
             stopped = f"{type(exc).__name__}: {exc}"
             say(f"{name}: stopped: {exc}")
         out[name] = dict(tally)
@@ -629,9 +658,19 @@ def run(
         written.update(first for _, first in a.old)
         out["old_titles"] = run_old_titles(client, raw, a.old, through, say)
         stopped = out["old_titles"]["stopped"]
+    gone = not durable.there(raw)
+    if gone and not store_gone(stopped):
+        # It went after the last call, or together with the network: say so too.
+        exc = durable.StoreGone()
+        stopped = f"{stopped} Also: {exc}" if stopped else f"{type(exc).__name__}: {exc}"
     if stopped:
         out["stopped"] = stopped
-    if a.views or a.totals or a.automated:
+        if store_gone(stopped):
+            out["next_start"] = NEXT_START
+    if gone:
+        # Nothing can be read back: a check would find no answer and have nothing to say.
+        say("day check: not made, the store cannot be read")
+    elif a.views or a.totals or a.automated:
 
         def views_of(s: backfill.Series) -> PathOf:
             return lambda a, b: backfill.views_path(raw, a, b, s.project, s.qid)

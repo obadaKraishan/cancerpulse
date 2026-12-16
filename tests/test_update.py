@@ -10,6 +10,7 @@ from pathlib import Path
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
+import requests
 
 from cancerpulse import backfill, cli, lock, tables, update
 from cancerpulse.client import Budget
@@ -720,6 +721,106 @@ def test_a_cap_in_the_totals_ends_the_calls_there(make_client, tmp_path):
     assert p["windows"] == {"2015-07-11_2015-07-15": 31, "2015-07-15_2015-07-15": 1}
 
 
+# --- the store goes away during a run ---------------------------------------------------------
+
+GONE = "StoreGone: the store cannot be written: the drive may have gone away."
+ASKED = 35  # the calls of `every_kind`: 1 whole span, 1 total, 1 automated, 30 series, 2 old titles
+
+
+def every_kind(raw):
+    """A store whose next run makes every kind of call: the series (one never fetched) and the
+    old titles."""
+    series = [*stored(raw, 30), backfill.Series("Q31", "en.wikipedia", "T31")]
+    return series, [old_title(raw), old_title(raw, "Q2", "Old2")]
+
+
+def calls_of(raw, series, old):
+    return update.plan(raw, series, DAY, ["en.wikipedia"], old)["calls"]
+
+
+def nothing_after(out, call):
+    """The stop is in the result, in the kind of call it happened in, and nothing follows it."""
+    assert out["stopped"] == GONE and out["next_start"].startswith("the next start asks only the")
+    assert "day_check" not in out
+    kinds = ["new_series", "totals", "automated", "views", "old_titles"]
+    reached = sum(call > last for last in (1, 2, 3, 33))
+    assert [k for k in kinds if k in out] == kinds[: reached + 1]
+
+
+@pytest.mark.parametrize("call", [1, 2, 3, 4, 20, 33, 34, 35])
+def test_a_run_stops_when_the_drive_goes_during_a_call(make_client, drive, call):
+    series, old = every_kind(drive.raw)
+    assert calls_of(drive.raw, series, old) == ASKED
+    answers = api(DAY, quiet={"Old1", "Old2"})
+    said: list[str] = []
+    out, session = run(make_client, drive.raw, series, DAY, drive.during(call, answers), said, old)
+    assert len(session.calls) == call  # the call under way, and none after it
+    nothing_after(out, call)
+    assert said[-1] == "day check: not made, the store cannot be read"
+    # the drive is back: the next start asks the call that was not saved and the ones after it
+    drive.plug_in()
+    assert calls_of(drive.raw, series, old) == ASKED - call + 1
+    out, session = run(make_client, drive.raw, series, DAY, answers, old_titles=old)
+    assert len(session.calls) == ASKED - call + 1 and "stopped" not in out
+    assert calls_of(drive.raw, series, old) == 0
+
+
+@pytest.mark.parametrize("call", [1, 2, 3, 4, 20, 33, 34, 35])
+def test_a_run_makes_no_call_after_the_drive_went_between_two(
+    make_client, drive, monkeypatch, call
+):
+    series, old = every_kind(drive.raw)
+    write, written = backfill.write_gz, []
+
+    def then_gone(*args):
+        size = write(*args)
+        written.append(size)
+        if len(written) == call:
+            drive.unplug()
+        return size
+
+    monkeypatch.setattr(backfill, "write_gz", then_gone)
+    out, session = run(make_client, drive.raw, series, DAY, api(DAY), old_titles=old)
+    assert len(session.calls) == call and out["stopped"] == GONE and "day_check" not in out
+    drive.plug_in()
+    assert calls_of(drive.raw, series, old) == ASKED - call
+
+
+def test_an_old_title_that_fails_with_the_store_there_does_not_stop_the_run(make_client, drive):
+    series, old = every_kind(drive.raw)
+    answers = api(DAY, quiet={"Old2"})
+
+    def handler(method, url, params, headers):
+        if "/Old1/" in url:  # an OSError that says nothing about the store
+            raise requests.exceptions.ChunkedEncodingError("cut short")
+        return answers(method, url, params, headers)
+
+    out, session = run(make_client, drive.raw, series, DAY, handler, old_titles=old)
+    assert len(session.calls) == ASKED and "stopped" not in out
+    assert (out["old_titles"]["done"], out["old_titles"]["failures"]) == (1, 1)
+
+
+def test_a_run_says_so_when_the_network_and_the_drive_go_together(make_client, drive):
+    """The refusal ends the calls; the store that went with it is named too."""
+    series, old = every_kind(drive.raw)
+    answers = api(DAY)
+
+    def handler(method, url, params, headers):
+        if not drive.raw.is_dir():
+            raise requests.ConnectionError("no route")
+        return answers(method, url, params, headers)
+
+    out, session = run(make_client, drive.raw, series, DAY, drive.during(10, handler),
+                       old_titles=old)  # fmt: skip
+    assert {c[1] for c in session.calls[9:]} == {session.calls[9][1]}  # one call, tried again
+    assert out["stopped"] == (
+        "SourceBlocked: wikimedia.org kept failing (network) after retries. Also: the store "
+        "cannot be written: the drive may have gone away."
+    )
+    text = update.stopped_message(out["stopped"])
+    assert text.startswith("The store could not be written, so the update stopped there (Source")
+
+
 # --- the command ----------------------------------------------------------------------------
 
 
@@ -825,3 +926,26 @@ def test_the_command_stops_with_4_when_a_call_failed(tmp_path, monkeypatch):
     assert update.failed_message(1).startswith("1 call failed (")
     code, said, session = command(api(DAY, quiet={"Old1"}))  # the same day: only the two are asked
     assert code == 0 and len(session.calls) == 2
+
+
+def test_the_command_stops_with_4_when_the_drive_goes_and_then_asks_only_the_rest(
+    tmp_path, monkeypatch, drive
+):
+    command = command_world(tmp_path, monkeypatch)
+    answers = api(DAY, quiet={"Old1"})
+    code, said, session = command(drive.during(13, answers))
+    assert code == 4 and len(session.calls) == 13  # two totals, ten series, and the one not saved
+    assert "stopped at 10 of 30: the store cannot be written" in " ".join(said)
+    summary = json.loads(next(line for line in said if line.startswith("{")))
+    assert summary["stopped"] == summary["views"]["stopped"] == GONE
+    assert summary["next_start"] == update.NEXT_START and summary["views"]["done"] == 10
+    assert said[-1] == (
+        "The store could not be written, so the update stopped there (StoreGone: the store "
+        "cannot be written: the drive may have gone away.) No table should be built. The "
+        "answers stored before count, each for its own call: once the store is back, the next "
+        "start asks only the rest, each call from the day after its own last stored day."
+    )
+    assert not any("Traceback" in line or "Error" in line for line in said)
+    drive.plug_in()
+    code, said, session = command(answers)
+    assert code == 0 and len(session.calls) == 21  # the twenty series left and the old title

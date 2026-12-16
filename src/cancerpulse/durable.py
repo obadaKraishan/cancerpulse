@@ -6,6 +6,12 @@ although the run has moved on. These helpers flush a file, and the folder that n
 device: on macOS with ``F_FULLFSYNC``, which also empties the drive's cache, and elsewhere with
 ``fsync``. A run records its progress only after its files are flushed, so a drop either stops
 the run before progress moves (a resume fetches again) or leaves the file whole.
+
+A drive can also go away for good in the middle of a run. Then no answer can be saved any more,
+and every further request would be made for nothing. The loops that write to the store ask
+:func:`require` before each step and after any error whether its folders are still there, and
+stop with :class:`StoreGone` when one is not. The test is the folders, never the kind of error:
+a missing drive, a refused connection and a cut answer can all be an ``OSError``.
 """
 
 from __future__ import annotations
@@ -21,6 +27,35 @@ except ImportError:  # pragma: no cover - Windows has no fcntl
     fcntl = None  # type: ignore[assignment]
 
 _FOLDER_SKIP = {errno.EINVAL, errno.ENOTSUP, errno.EBADF, errno.EACCES}
+
+
+class StoreGone(RuntimeError):
+    """A folder that the run writes to is not there any more (its drive was disconnected)."""
+
+    def __init__(self) -> None:
+        super().__init__("the store cannot be written: the drive may have gone away.")
+
+
+def there(*folders: Path | str) -> bool:
+    """Every folder resolves to a directory. False for a link with nothing behind it, and when
+    the system cannot say (a drive that is going away can answer with an input/output error)."""
+    return all(os.path.isdir(folder) for folder in folders)
+
+
+def require(*folders: Path | str) -> None:
+    """Raise :class:`StoreGone` unless every folder is there."""
+    if not there(*folders):
+        raise StoreGone
+
+
+def make(*folders: Path | str) -> None:
+    """Make the folders a run writes to, at its start: from then on, one that is not there has
+    gone. A link with nothing behind it cannot be made, and raises :class:`StoreGone`."""
+    for folder in folders:
+        try:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StoreGone from exc
 
 
 def flush_fd(fd: int) -> None:

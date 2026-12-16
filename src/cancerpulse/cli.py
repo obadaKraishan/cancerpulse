@@ -23,6 +23,7 @@ from cancerpulse import (
     calendar_build,
     country,
     cover,
+    durable,
     events,
     pilot,
     release,
@@ -676,9 +677,9 @@ def cmd_update(args: argparse.Namespace, say: Say, session: Any = None) -> int:
     """Fetch the days after the last one stored (``--dry-run``: say what it would fetch, and
     whether its calls are within ``--cap-analytics``). Exit 75 when the last day did not come
     back for every call (the day check): the API had not published it, so no table should be
-    built and a later run asks for it again. Exit 4 when a cap stopped the calls or a call
-    failed, and 3 when the source refused: what is stored counts, and the next run asks the
-    rest."""
+    built and a later run asks for it again. Exit 4 when a cap stopped the calls, a call
+    failed or the store went away during the run, and 3 when the source refused: what is stored
+    counts, and the next run asks the rest."""
     root = Path(args.root)
     raw = raw_dir(root)
     rows, _ = tables.released(review.read_series(args.series), build_dir(root))
@@ -903,7 +904,7 @@ def main(argv: Sequence[str] | None = None, say: Say = print, session: Any = Non
     except SourceBlocked as exc:
         say(f"stopped: {exc}")
         return 3
-    except CallCapReached as exc:
+    except (CallCapReached, durable.StoreGone) as exc:
         say(f"stopped: {exc}")
         return 4
 
