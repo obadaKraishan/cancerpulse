@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -95,6 +96,47 @@ def make_client(tmp_path: Any) -> Callable[..., tuple[WikimediaClient, FakeSessi
         return client, session
 
     return make
+
+
+class Drive:
+    """A store on a drive that can go away: ``data/raw`` and ``data/build`` are links to folders
+    on it, and ``unplug`` leaves both links with nothing behind them."""
+
+    def __init__(self, root: Path) -> None:
+        self.folder, self.away = root / "drive", root / "drive-away"
+        self.raw, self.build = root / "data" / "raw", root / "data" / "build"
+        self.raw.parent.mkdir()
+        for link in (self.raw, self.build):
+            (self.folder / link.name).mkdir(parents=True)
+            link.symlink_to(self.folder / link.name)
+
+    def unplug(self) -> None:
+        self.folder.rename(self.away)
+
+    def plug_in(self) -> None:
+        self.away.rename(self.folder)
+
+    def during(self, call: int, handler: Handler) -> Handler:
+        """``handler``, with the drive gone while call number ``call`` is being answered."""
+        return during(call, self.unplug, handler)
+
+
+def during(call: int, happens: Callable[[], Any], handler: Handler) -> Handler:
+    count = 0
+
+    def answer(*request: Any) -> FakeResponse:
+        nonlocal count
+        count += 1
+        if count == call:
+            happens()
+        return handler(*request)
+
+    return answer
+
+
+@pytest.fixture
+def drive(tmp_path: Path) -> Drive:
+    return Drive(tmp_path)
 
 
 @pytest.fixture(autouse=True)

@@ -10,6 +10,9 @@ total views, from 2015-07-01 (the Analytics API's first day) to the last full da
 - **Resumable:** a series whose file exists is never fetched again, so a stopped run starts
   where it stopped. A progress file (``progress.json`` next to the run's log) counts what is
   done, what is left, the calls and bytes, and any failure.
+- **The store must be there:** before each call, and after any error, the loops check that the
+  store's folder (and the progress file's) is still there. When one has gone, they stop at once:
+  a call whose answer cannot be saved is never made.
 - **Reuse:** a series the pilot already fetched with the same title and span is copied from the
   pilot's file (no request).
 
@@ -20,6 +23,7 @@ Monday quiet window (:func:`cancerpulse.lock.wait_out_quiet_window`).
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -39,6 +43,9 @@ ACCESS = "all-access"
 AGENT = "user"
 LATE_START_DAYS = 30
 PROGRESS_EVERY = 25
+#: What ends a run's calls: a refusal by the source, a cap, or a store that has gone. Any other
+#: error belongs to its own call, and the run goes on.
+STOPS = (SourceBlocked, CallCapReached, durable.StoreGone)
 
 Say = Callable[[str], None]
 
@@ -154,8 +161,13 @@ def merged_values(
     return values, status, reach
 
 
-def write_gz(path: Path, record: dict[str, Any]) -> int:
-    """Write one record once, gzipped and read-only, flushed to the drive; returns its size."""
+def write_gz(path: Path, record: dict[str, Any], root: Path | None = None) -> int:
+    """Write one record once, gzipped and read-only, flushed to the drive; returns its size.
+
+    ``root``: the store's root. It must be there (:class:`durable.StoreGone`), so a store that
+    was moved or removed during a run is never begun again as an empty one."""
+    if root is not None:
+        durable.require(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     tmp.unlink(missing_ok=True)  # a part left by a stopped run
@@ -237,6 +249,13 @@ class Progress:
         tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
         tmp.replace(self.path)
 
+    def save_if_there(self) -> None:
+        """Save at a stop, when the progress file's folder is still there. A stop must end in
+        its own words, not in the error of a file that can no longer be written."""
+        if durable.there(self.path.parent):
+            with contextlib.suppress(OSError):
+                self.save()
+
 
 def pilot_record(pilot_root: Path | None, s: Series, start: date, end: date) -> dict | None:
     """The pilot's answer for this series, when it has the same title and span."""
@@ -272,7 +291,7 @@ def fetch_one(
     if old is not None:
         record = {**old, "qid": s.qid, "agent": AGENT, "access": ACCESS,
                   "copied_from": "pilot"}  # fmt: skip
-        return "reused", write_gz(path, record), 0
+        return "reused", write_gz(path, record, raw), 0
     url = pageviews.per_article_url(s.project, s.title, start, end)
     when = now_utc()
     resp = client.get(url)
@@ -284,7 +303,7 @@ def fetch_one(
         "end": end.isoformat(), "agent": AGENT, "access": ACCESS, "status": resp.status_code,
         "retrieved": client.last_when or when, "body": body,
     }  # fmt: skip
-    return str(resp.status_code), write_gz(path, record), 1
+    return str(resp.status_code), write_gz(path, record, raw), 1
 
 
 def run_views(
@@ -298,34 +317,55 @@ def run_views(
     say: Say = print,
     pause: Callable[[], Any] = lock.wait_out_quiet_window,
 ) -> Progress:
-    """Fetch every series not yet on disk. Stops cleanly on a block or a cap."""
+    """Fetch every series not yet on disk. Stops cleanly on a block, on a cap, and as soon as the
+    store's folder or the progress file's is no longer there (``stopped`` in the result)."""
     progress = Progress(progress_path, window(start, end), len(series))
-    for i, s in enumerate(series, start=1):
-        pause()
-        try:
-            outcome, nbytes, calls = fetch_one(client, raw, s, start, end, pilot_root)
-        except (SourceBlocked, CallCapReached) as exc:
-            progress.stopped = f"{type(exc).__name__}: {exc}"
+    folders = (raw, progress_path.parent)
+    try:
+        durable.make(*folders)
+        for i, s in enumerate(series, start=1):
+            pause()
+            durable.require(*folders)
+            try:
+                outcome, nbytes, calls = fetch_one(client, raw, s, start, end, pilot_root)
+            except STOPS:
+                raise
+            except Exception as exc:  # one bad answer must not stop the run
+                durable.require(*folders)  # but a store that has gone must
+                progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
+                say(f"{s.project} {s.qid}: {error_words(exc)}")
+                continue
+            progress.done += 1
+            progress.calls += calls
+            progress.bytes_written += nbytes
+            progress.statuses[outcome] += 1
+            progress.fetched += outcome not in ("exists", "reused")
+            progress.reused += outcome == "reused"
+            if i % PROGRESS_EVERY == 0 or i == len(series):
+                save_progress(progress, *folders)
+            if i % 500 == 0:
+                say(f"{i:,} of {len(series):,} ({progress.fetched:,} fetched this run)")
+        save_progress(progress, *folders)
+    except STOPS as exc:
+        progress.stopped = f"{type(exc).__name__}: {exc}"
+        at = progress.done + len(progress.failures)
+        if at < len(series):
+            s = series[at]
             progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
-            progress.save()
-            say(f"stopped at {i - 1:,} of {len(series):,}: {exc}")
-            return progress
-        except Exception as exc:  # one bad answer must not stop the run
-            progress.failures.append({"qid": s.qid, "project": s.project, "error": str(exc)})
-            say(f"{s.project} {s.qid}: {error_words(exc)}")
-            continue
-        progress.done += 1
-        progress.calls += calls
-        progress.bytes_written += nbytes
-        progress.statuses[outcome] += 1
-        progress.fetched += outcome not in ("exists", "reused")
-        progress.reused += outcome == "reused"
-        if i % PROGRESS_EVERY == 0 or i == len(series):
-            progress.save()
-        if i % 500 == 0:
-            say(f"{i:,} of {len(series):,} ({progress.fetched:,} fetched this run)")
-    progress.save()
+        progress.save_if_there()
+        say(f"stopped at {at:,} of {len(series):,}: {exc}")
     return progress
+
+
+def save_progress(progress: Progress, *folders: Path) -> None:
+    """Save during a run. An error while ``folders`` are there is the caller's to see; one
+    because they have gone is :class:`durable.StoreGone`."""
+    durable.require(*folders)
+    try:
+        progress.save()
+    except OSError:
+        durable.require(*folders)
+        raise
 
 
 def run_totals(
@@ -338,26 +378,43 @@ def run_totals(
     say: Say = print,
     pause: Callable[[], Any] = lock.wait_out_quiet_window,
 ) -> dict[str, int]:
-    """Each Wikipedia's daily total views for the span, once per Wikipedia."""
+    """Each Wikipedia's daily total views for the span, once per Wikipedia. An error ends the
+    run (there is no table without every total); it is :class:`durable.StoreGone` when the
+    store's folder is no longer there."""
     tally: Counter[str] = Counter()
+    durable.make(raw)
     for project in projects:
         path = totals_path(raw, start, end, project, agent)
         if path.exists():
             tally["exists"] += 1
             continue
         pause()
-        resp = client.get(aggregate_url(project, start, end, agent))
-        if resp.status_code not in (200, 404):
-            resp.raise_for_status()
-        record = {
-            "project": project, "start": start.isoformat(), "end": end.isoformat(),
-            "agent": agent, "access": ACCESS, "status": resp.status_code,
-            "retrieved": client.last_when, "body": resp.json() if resp.status_code == 200 else None,
-        }  # fmt: skip
-        write_gz(path, record)
-        tally[str(resp.status_code)] += 1
+        durable.require(raw)
+        try:
+            tally[fetch_total(client, raw, project, start, end, agent)] += 1
+        except STOPS:
+            raise
+        except Exception:
+            durable.require(raw)
+            raise
     say(f"totals ({agent}): {dict(tally)}")
     return dict(tally)
+
+
+def fetch_total(
+    client: WikimediaClient, raw: Path, project: str, start: date, end: date, agent: str
+) -> str:
+    """Fetch and store one Wikipedia's daily totals. Returns the HTTP status."""
+    resp = client.get(aggregate_url(project, start, end, agent))
+    if resp.status_code not in (200, 404):
+        resp.raise_for_status()
+    record = {
+        "project": project, "start": start.isoformat(), "end": end.isoformat(),
+        "agent": agent, "access": ACCESS, "status": resp.status_code,
+        "retrieved": client.last_when, "body": resp.json() if resp.status_code == 200 else None,
+    }  # fmt: skip
+    write_gz(totals_path(raw, start, end, project, agent), record, raw)
+    return str(resp.status_code)
 
 
 def check_record(record: dict[str, Any], start: date, end: date, agent: str = AGENT) -> list[str]:

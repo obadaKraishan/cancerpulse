@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import date
 
 import pytest
+import requests
 
-from cancerpulse import backfill
+from cancerpulse import backfill, durable
 from cancerpulse.client import CallCapReached
-from tests.conftest import FakeResponse
+from tests.conftest import FakeResponse, during
 
 START, END = date(2015, 7, 1), date(2015, 7, 10)
 
@@ -209,3 +211,179 @@ def test_title_batches_keep_addresses_short():
     assert sum(len(b) for b in batches) == 60
     assert all(sum(len(t.encode()) * 3 for t in b) <= 4000 * 1.1 for b in batches)
     assert backfill.title_batches([f"T{i}" for i in range(120)])[0] == [f"T{i}" for i in range(50)]
+
+
+# --- the store goes away during a run --------------------------------------------------------
+
+GONE = "StoreGone: the store cannot be written: the drive may have gone away."
+
+
+def many(n):
+    return [backfill.Series(f"Q{i}", "en.wikipedia", f"T{i}") for i in range(1, n + 1)]
+
+
+def views_run(client, raw, series, progress_path, said=None, pause=lambda: None):
+    return backfill.run_views(client, raw, series, START, END, progress_path, pause=pause,
+                              say=said.append if said is not None else lambda m: None)  # fmt: skip
+
+
+def test_run_views_stops_when_the_drive_goes_during_a_call(make_client, drive):
+    path = drive.build / "update" / "progress.json"
+    client, session = make_client(drive.during(4, handler_for({})))
+    said: list[str] = []
+    progress = views_run(client, drive.raw, many(10), path, said)
+    assert len(session.calls) == 4  # the call under way, and none after it
+    assert progress.stopped == GONE and progress.done == 3
+    assert progress.failures == [{"qid": "Q4", "project": "en.wikipedia",
+                                  "error": GONE.removeprefix("StoreGone: ")}]  # fmt: skip
+    assert said == [
+        "stopped at 3 of 10: the store cannot be written: the drive may have gone away."
+    ]
+    assert not drive.folder.exists()  # nothing was made in its place
+    # the drive is back: only the seven series left are asked
+    drive.plug_in()
+    client, session = make_client(handler_for({}))
+    progress = views_run(client, drive.raw, many(10), path)
+    assert len(session.calls) == 7 and dict(progress.statuses) == {"200": 7, "exists": 3}
+    assert progress.stopped == "" and json.loads(path.read_text())["stopped"] == ""
+
+
+def test_run_views_makes_no_call_when_the_drive_goes_between_two_calls(make_client, drive):
+    client, session = make_client(handler_for({}))
+    progress = views_run(client, drive.raw, many(10), drive.build / "update" / "progress.json",
+                         pause=lambda: drive.unplug() if len(session.calls) == 3 else None)  # fmt: skip
+    assert len(session.calls) == 3 and progress.done == 3 and progress.stopped == GONE
+
+
+def test_run_views_makes_no_call_when_the_drive_is_gone_at_the_start(make_client, drive):
+    drive.unplug()
+    client, session = make_client(handler_for({}))
+    said: list[str] = []
+    progress = views_run(client, drive.raw, many(3), drive.build / "update" / "p.json", said)
+    assert session.calls == [] and progress.stopped == GONE
+    assert said[0].startswith("stopped at 0 of 3: the store cannot be written")
+
+
+@pytest.mark.parametrize("remove", [False, True], ids=["renamed", "removed"])
+def test_run_views_never_begins_a_store_again_that_was_moved_away(make_client, tmp_path, remove):
+    """A plain folder in place of a link: writing an answer would make the folder again."""
+    raw = tmp_path / "raw"
+    path = tmp_path / "progress" / "p.json"
+
+    def go():
+        raw.rename(tmp_path / "elsewhere") if not remove else shutil.rmtree(raw)
+
+    client, session = make_client(during(3, go, handler_for({})))
+    progress = views_run(client, raw, many(10), path)
+    assert len(session.calls) == 3 and progress.stopped == GONE and not raw.exists()
+    # the progress file's folder is still there, so the stop is in the file too
+    saved = json.loads(path.read_text())
+    assert (saved["stopped"], saved["done"], saved["left"]) == (GONE, 2, 8)
+
+
+def test_run_views_stops_when_only_the_progress_files_folder_goes(make_client, tmp_path):
+    raw, folder = tmp_path / "raw", tmp_path / "progress"
+    client, session = make_client(
+        during(3, lambda: folder.rename(tmp_path / "elsewhere"), handler_for({}))
+    )
+    progress = views_run(client, raw, many(10), folder / "p.json")
+    # the third answer was stored; the check before the fourth call ends the run
+    assert len(session.calls) == 3 and progress.done == 3 and progress.stopped == GONE
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize(("n", "left"), [(40, 15), (25, 0)], ids=["periodic", "last"])
+def test_run_views_stops_when_the_drive_goes_before_progress_is_saved(
+    make_client, drive, monkeypatch, n, left
+):
+    save = backfill.Progress.save
+
+    def late(self):
+        drive.unplug()
+        save(self)
+
+    monkeypatch.setattr(backfill.Progress, "save", late)
+    client, session = make_client(handler_for({}))
+    progress = views_run(client, drive.raw, many(n), drive.build / "update" / "progress.json")
+    assert len(session.calls) == 25 and progress.done == 25 and progress.stopped == GONE
+    assert progress.planned - progress.done == left and len(progress.failures) == (left > 0)
+
+
+def test_an_error_while_saving_progress_with_the_store_there_is_not_hidden(
+    make_client, drive, monkeypatch
+):
+    def full(self):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(backfill.Progress, "save", full)
+    client, _ = make_client(handler_for({}))
+    with pytest.raises(OSError, match="No space left"):
+        views_run(client, drive.raw, many(3), drive.build / "update" / "progress.json")
+
+
+def cut(*request):
+    """An answer cut short: an ``OSError`` that says nothing about the store."""
+    raise requests.exceptions.ChunkedEncodingError("cut short")
+
+
+@pytest.mark.parametrize("bad", [cut, lambda *r: FakeResponse(400, {"x": 1})], ids=["cut", "400"])
+def test_an_error_of_one_call_with_the_store_there_does_not_stop_the_run(make_client, drive, bad):
+    assert issubclass(requests.exceptions.ChunkedEncodingError, OSError)
+    good = handler_for({})
+    client, session = make_client(lambda *r: bad(*r) if "/T2/" in r[1] else good(*r))
+    progress = views_run(client, drive.raw, many(5), drive.build / "update" / "progress.json")
+    assert len(session.calls) == 5 and progress.done == 4 and progress.stopped == ""
+    assert [f["qid"] for f in progress.failures] == ["Q2"]
+
+
+def test_run_views_stops_in_its_own_words_when_the_network_and_the_drive_go(make_client, drive):
+    """One hub can carry both: the refusal is recorded, and its progress cannot be saved."""
+
+    def off(*request):
+        raise requests.ConnectionError("no route")
+
+    client, _ = make_client(drive.during(1, off), max_retries=1)
+    progress = views_run(client, drive.raw, many(5), drive.build / "update" / "progress.json")
+    assert progress.stopped == "SourceBlocked: wikimedia.org kept failing (network) after retries."
+
+
+def totals_run(client, raw, pause=lambda: None):
+    projects = ["de.wikipedia", "en.wikipedia", "fr.wikipedia"]
+    return backfill.run_totals(client, raw, projects, START, END, pause=pause, say=lambda m: None)
+
+
+def test_run_totals_stops_when_the_drive_goes_during_a_call(make_client, drive):
+    client, session = make_client(drive.during(2, handler_for({})))
+    with pytest.raises(durable.StoreGone):
+        totals_run(client, drive.raw)
+    assert len(session.calls) == 2
+    drive.plug_in()
+    client, session = make_client(handler_for({}))
+    assert totals_run(client, drive.raw) == {"exists": 1, "200": 2} and len(session.calls) == 2
+
+
+def test_run_totals_makes_no_call_when_the_drive_goes_between_two_calls(make_client, drive):
+    client, session = make_client(handler_for({}))
+    with pytest.raises(durable.StoreGone):
+        totals_run(client, drive.raw, lambda: drive.unplug() if len(session.calls) == 1 else None)
+    assert len(session.calls) == 1
+
+
+def test_run_totals_stops_when_the_drive_goes_while_an_answer_is_written(
+    make_client, drive, monkeypatch
+):
+    def publish(*args, **kwargs):
+        drive.unplug()
+        raise OSError(6, "Device not configured")
+
+    monkeypatch.setattr(durable, "publish", publish)
+    client, session = make_client(handler_for({}))
+    with pytest.raises(durable.StoreGone):
+        totals_run(client, drive.raw)
+    assert len(session.calls) == 1
+
+
+def test_a_total_that_fails_with_the_store_there_is_still_an_error(make_client, drive):
+    client, _ = make_client(handler_for({"/en.wikipedia/": FakeResponse(400, {"x": 1})}))
+    with pytest.raises(requests.HTTPError):
+        totals_run(client, drive.raw)
