@@ -43,6 +43,17 @@ All notable changes to CancerPulse are listed here. The format follows
   description.
 
 ### Fixed
+- **A run stops at once when the data drive goes away.** Each answer that could not be saved was
+  logged as one bad answer and the run went on: on 2026-12-15 the weekly update made 3,123 calls
+  whose answers were lost (a second start asked them again, and version 0.1.1 is complete). Now
+  every loop of the weekly update that writes to the store checks, before each call and after any
+  error, that its folders are still there. When one is not, no further call is made, `update`
+  exits with code 4 as before, and its summary and last line say that the store could not be
+  written and that the next start asks only the rest. An error of a single call with the store
+  there still does not stop the run.
+- `cancerpulse country extract` no longer takes a source folder that went away for days without
+  a file. It would have recorded "no file" for each day and removed that day's extract; now it
+  stops with code 4 and changes nothing.
 - **Each old title of a renamed series counts once. Version 0.1.0 added three old titles twice;
   corrected in 0.1.1.** Three articles had been moved into their present title twice, so the
   rename checks list their old title twice among the 173 joins (170 old titles), and the tables

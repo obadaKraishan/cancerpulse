@@ -74,6 +74,33 @@ stays and counts for its own call, so the next run asks nothing twice and skips 
 in which **a single call failed** goes on with the other calls and then exits with code 4 too:
 its line in the log names the call by its ids, and the next run asks it again.
 
+## When the drive goes away during a run
+The raw answers, the progress files and the country extracts are on an external drive, reached
+through links in `data/`. If the drive is disconnected while a run is going on, no answer can be
+saved any more. **The run stops at once and makes no further call.**
+
+- **The test is whether the folders are there, not which error came back.** Before each call, and
+  after any error, the run checks that the store's folder still leads to a folder, and for the
+  series also the progress file's. A connection that fails and a drive that is missing can raise
+  the same kind of error, so the kind says nothing.
+- **An error of a single call stays that call's own.** With the folders there, a bad answer or a
+  cut connection is logged and the run goes on, as before.
+- **This holds for every kind of call** (series, totals, automated totals, old titles) and for
+  the country step, which sends no request. There, a day is recorded as "no file" only while the
+  folders are there to look in, so a missing drive never removes a day's extract.
+
+`update` then exits with **code 4**, and its summary and last line say that the store could not
+be written. The job stops at that step, builds no table and delivers nothing. Progress is saved
+only if its own folder is still there.
+
+**After such a stop,** connect the drive and start the job again, or leave it to the next
+Tuesday. Nothing has to be repaired: every answer stored before the stop counts, and the next
+start asks only the rest.
+
+**Two limits.** A drive that is full or read-only still leads to a folder, so this check does not
+see it. And the day check (below) cannot be made when the store cannot be read: the next start
+makes it for its own calls, not for the ones stored before the stop.
+
 ## The day check
 The Analytics API answers a range of days with the days it has. A call made before a day is
 published therefore looks like a call for a page nobody read that day, and one call cannot tell
